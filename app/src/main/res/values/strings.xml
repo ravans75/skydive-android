@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Skydive</string>
+    <string name="accessibility_service_label">Skydive Voice Control</string>
+    <string name="accessibility_service_description">Lets Skydive inspect on-screen controls, capture screenshots for vision understanding, and perform voice-requested taps, swipes, and text input with safety confirmation before sensitive actions.</string>
+    <string name="notification_channel_name">Skydive Agent</string>
+    <string name="notification_channel_description">Shows when Skydive voice control is listening or operating your screen.</string>
+</resources>

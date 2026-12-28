@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stylized Skydive parachute-wing + downward chevron / cursor -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M54,24 C36,24 24,35 24,47 C29,43 36,42 42,45 C47,42 51,42 54,44 C57,42 61,42 66,45 C72,42 79,43 84,47 C84,35 72,24 54,24 Z" />
+    <path
+        android:strokeColor="#7DD3FC"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M34,46 L54,70 M74,46 L54,70 M54,44 L54,68" />
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M54,66 L61,77 L54,74 L47,77 Z" />
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M54,82 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
+</vector>

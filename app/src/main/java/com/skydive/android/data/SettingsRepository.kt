@@ -1,0 +1,135 @@
+package com.skydive.android.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+class SettingsRepository(context: Context) {
+
+    private val prefs: SharedPreferences = createPreferences(context.applicationContext)
+
+    private val _settings = MutableStateFlow(loadSettings())
+    val settings: StateFlow<SkydiveSettings> = _settings.asStateFlow()
+
+    private fun createPreferences(context: Context): SharedPreferences {
+        return try {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                context,
+                PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "EncryptedSharedPreferences unavailable, falling back to private prefs", t)
+            context.getSharedPreferences(PREFS_FALLBACK_NAME, Context.MODE_PRIVATE)
+        }
+    }
+
+    private fun loadSettings(): SkydiveSettings {
+        val providerName = prefs.getString(KEY_PROVIDER, LlmProvider.OPENAI.name)
+        val provider = runCatching { LlmProvider.valueOf(providerName ?: "") }.getOrDefault(LlmProvider.OPENAI)
+
+        val agentMode = runCatching {
+            AgentMode.valueOf(prefs.getString(KEY_AGENT_MODE, AgentMode.ACT.name) ?: "")
+        }.getOrDefault(AgentMode.ACT)
+
+        val perceptionMode = runCatching {
+            PerceptionMode.valueOf(prefs.getString(KEY_PERCEPTION_MODE, PerceptionMode.HYBRID.name) ?: "")
+        }.getOrDefault(PerceptionMode.HYBRID)
+
+        val safetyMode = runCatching {
+            SafetyMode.valueOf(prefs.getString(KEY_SAFETY_MODE, SafetyMode.SENSITIVE_ONLY.name) ?: "")
+        }.getOrDefault(SafetyMode.SENSITIVE_ONLY)
+
+        val blocked = prefs.getStringSet(KEY_BLOCKED_PACKAGES, null)
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: SkydiveSettings.DEFAULT_BLOCKED_PACKAGES
+
+        return SkydiveSettings(
+            provider = provider,
+            openAiApiKey = prefs.getString(KEY_OPENAI_API_KEY, "") ?: "",
+            openAiModel = prefs.getString(KEY_OPENAI_MODEL, LlmProvider.OPENAI.defaultModel) ?: LlmProvider.OPENAI.defaultModel,
+            geminiApiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: "",
+            geminiModel = prefs.getString(KEY_GEMINI_MODEL, LlmProvider.GEMINI.defaultModel) ?: LlmProvider.GEMINI.defaultModel,
+            customBaseUrl = prefs.getString(KEY_CUSTOM_BASE_URL, LlmProvider.CUSTOM.defaultBaseUrl) ?: LlmProvider.CUSTOM.defaultBaseUrl,
+            customApiKey = prefs.getString(KEY_CUSTOM_API_KEY, "") ?: "",
+            customModel = prefs.getString(KEY_CUSTOM_MODEL, LlmProvider.CUSTOM.defaultModel) ?: LlmProvider.CUSTOM.defaultModel,
+            agentMode = agentMode,
+            perceptionMode = perceptionMode,
+            safetyMode = safetyMode,
+            handsFreeContinuous = prefs.getBoolean(KEY_HANDS_FREE, false),
+            ttsEnabled = prefs.getBoolean(KEY_TTS_ENABLED, true),
+            ttsRate = prefs.getFloat(KEY_TTS_RATE, 1.05f),
+            maxStepsPerTask = prefs.getInt(KEY_MAX_STEPS, 15).coerceIn(3, 40),
+            jpegQuality = prefs.getInt(KEY_JPEG_QUALITY, 70).coerceIn(30, 95),
+            maxImageDimension = prefs.getInt(KEY_MAX_IMAGE_DIM, 1080).coerceIn(480, 1920),
+            touchTakeoverEnabled = prefs.getBoolean(KEY_TOUCH_TAKEOVER, true),
+            blockedPackages = blocked
+        )
+    }
+
+    fun update(transform: (SkydiveSettings) -> SkydiveSettings) {
+        val next = transform(_settings.value)
+        saveSettings(next)
+        _settings.value = next
+    }
+
+    private fun saveSettings(s: SkydiveSettings) {
+        prefs.edit()
+            .putString(KEY_PROVIDER, s.provider.name)
+            .putString(KEY_OPENAI_API_KEY, s.openAiApiKey)
+            .putString(KEY_OPENAI_MODEL, s.openAiModel)
+            .putString(KEY_GEMINI_API_KEY, s.geminiApiKey)
+            .putString(KEY_GEMINI_MODEL, s.geminiModel)
+            .putString(KEY_CUSTOM_BASE_URL, s.customBaseUrl)
+            .putString(KEY_CUSTOM_API_KEY, s.customApiKey)
+            .putString(KEY_CUSTOM_MODEL, s.customModel)
+            .putString(KEY_AGENT_MODE, s.agentMode.name)
+            .putString(KEY_PERCEPTION_MODE, s.perceptionMode.name)
+            .putString(KEY_SAFETY_MODE, s.safetyMode.name)
+            .putBoolean(KEY_HANDS_FREE, s.handsFreeContinuous)
+            .putBoolean(KEY_TTS_ENABLED, s.ttsEnabled)
+            .putFloat(KEY_TTS_RATE, s.ttsRate)
+            .putInt(KEY_MAX_STEPS, s.maxStepsPerTask)
+            .putInt(KEY_JPEG_QUALITY, s.jpegQuality)
+            .putInt(KEY_MAX_IMAGE_DIM, s.maxImageDimension)
+            .putBoolean(KEY_TOUCH_TAKEOVER, s.touchTakeoverEnabled)
+            .putStringSet(KEY_BLOCKED_PACKAGES, s.blockedPackages)
+            .apply()
+    }
+
+    companion object {
+        private const val TAG = "SettingsRepository"
+        private const val PREFS_NAME = "skydive_secure_prefs"
+        private const val PREFS_FALLBACK_NAME = "skydive_prefs"
+        private const val KEY_PROVIDER = "provider"
+        private const val KEY_OPENAI_API_KEY = "openai_api_key"
+        private const val KEY_OPENAI_MODEL = "openai_model"
+        private const val KEY_GEMINI_API_KEY = "gemini_api_key"
+        private const val KEY_GEMINI_MODEL = "gemini_model"
+        private const val KEY_CUSTOM_BASE_URL = "custom_base_url"
+        private const val KEY_CUSTOM_API_KEY = "custom_api_key"
+        private const val KEY_CUSTOM_MODEL = "custom_model"
+        private const val KEY_AGENT_MODE = "agent_mode"
+        private const val KEY_PERCEPTION_MODE = "perception_mode"
+        private const val KEY_SAFETY_MODE = "safety_mode"
+        private const val KEY_HANDS_FREE = "hands_free"
+        private const val KEY_TTS_ENABLED = "tts_enabled"
+        private const val KEY_TTS_RATE = "tts_rate"
+        private const val KEY_MAX_STEPS = "max_steps"
+        private const val KEY_JPEG_QUALITY = "jpeg_quality"
+        private const val KEY_MAX_IMAGE_DIM = "max_image_dim"
+        private const val KEY_TOUCH_TAKEOVER = "touch_takeover"
+        private const val KEY_BLOCKED_PACKAGES = "blocked_packages"
+    }
+}
