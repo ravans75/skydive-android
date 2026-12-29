@@ -15,3 +15,5 @@
 keystore.properties
 google-services.json
 .env
+__pycache__/
+*.pyc
