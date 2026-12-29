@@ -1,5 +1,6 @@
 # Keep Skydive agent action models and service entry points
 -keep class com.skydive.android.agent.** { *; }
+-keep class com.skydive.android.auth.** { *; }
 -keep class com.skydive.android.llm.** { *; }
 -keep class com.skydive.android.data.** { *; }
 -keep class com.skydive.android.accessibility.SkydiveAccessibilityService { *; }

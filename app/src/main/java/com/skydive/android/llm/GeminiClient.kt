@@ -16,8 +16,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class GeminiClient(
-    private val apiKey: String,
+    private val apiKey: String = "",
     private val model: String,
+    private val bearerTokenProvider: (suspend () -> String?)? = null,
     private val baseUrl: String = "https://generativelanguage.googleapis.com/v1beta",
     private val httpClient: OkHttpClient = OpenAiCompatibleClient.defaultHttpClient()
 ) : LlmClient {
@@ -34,8 +35,9 @@ class GeminiClient(
         perceptionMode: PerceptionMode,
         steeringNote: String?
     ): ActionPlan = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) {
-            throw LlmException("Missing Gemini API key. Add it in Settings.")
+        val oauthToken = bearerTokenProvider?.invoke()?.takeIf { it.isNotBlank() }
+        if (oauthToken == null && apiKey.isBlank()) {
+            throw LlmException("Sign in with Google or add a Gemini API key in Settings.")
         }
 
         val systemPrompt = SystemPromptBuilder.buildSystemPrompt(agentMode, perceptionMode)
@@ -78,14 +80,18 @@ class GeminiClient(
             )
         }
 
-        val endpoint = "${baseUrl.trimEnd('/')}/models/$model:generateContent?key=$apiKey"
-        val request = Request.Builder()
-            .url(endpoint)
+        val baseEndpoint = "${baseUrl.trimEnd('/')}/models/$model:generateContent"
+        val requestBuilder = Request.Builder()
             .addHeader("Content-Type", "application/json")
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .build()
 
-        val bodyText = httpClient.newCall(request).execute().use { resp ->
+        if (!oauthToken.isNullOrBlank()) {
+            requestBuilder.url(baseEndpoint).addHeader("Authorization", "Bearer $oauthToken")
+        } else {
+            requestBuilder.url("$baseEndpoint?key=$apiKey")
+        }
+
+        val bodyText = httpClient.newCall(requestBuilder.build()).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             if (resp.code !in 200..299) {
                 val msg = runCatching {

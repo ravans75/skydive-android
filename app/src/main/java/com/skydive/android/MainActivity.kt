@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Security
@@ -32,36 +33,56 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.lifecycleScope
 import com.skydive.android.accessibility.SkydiveAccessibilityService
+import com.skydive.android.auth.GoogleOAuthPkce
+import com.skydive.android.data.LlmProvider
+import com.skydive.android.llm.AntigravityBridgeClient
 import com.skydive.android.service.SkydiveForegroundService
 import com.skydive.android.ui.screens.ActivityLogScreen
 import com.skydive.android.ui.screens.CockpitScreen
+import com.skydive.android.ui.screens.LoginScreen
 import com.skydive.android.ui.screens.PermissionsScreen
 import com.skydive.android.ui.screens.SettingsScreen
 import com.skydive.android.ui.theme.SkydiveColors
 import com.skydive.android.ui.theme.SkydiveTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+
+    private val authMessage = MutableStateFlow<String?>(null)
+    private val authBusy = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as SkydiveApplication
 
+        handlePotentialOAuthRedirect(intent)
+
         setContent {
             SkydiveTheme {
-                var selectedTab by remember { mutableIntStateOf(0) }
-
-                val uiState by app.engine.uiState.collectAsState()
+                val coroutineScope = rememberCoroutineScope()
                 val settings by app.settingsRepository.settings.collectAsState()
+                val uiState by app.engine.uiState.collectAsState()
                 val logs by app.activityLogRepository.entries.collectAsState()
                 val a11yConnected by SkydiveAccessibilityService.isConnected.collectAsState()
                 val projectionActive by app.captureManager.hasMediaProjection.collectAsState()
+                val currentAuthMessage by authMessage.collectAsState()
+                val isAuthBusy by authBusy.collectAsState()
+
+                // Dedicated Sign-In & Brain Switcher tab (index 0) shown on first launch
+                var selectedTab by remember {
+                    mutableIntStateOf(if (settings.onboardingCompleted && settings.isConfigured) 1 else 0)
+                }
+                var bridgeTestStatus by remember { mutableStateOf<String?>(null) }
 
                 var micGranted by remember { mutableStateOf(hasPermission(Manifest.permission.RECORD_AUDIO)) }
                 var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
@@ -72,7 +93,6 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // Refresh special system permissions whenever user returns from Settings
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
@@ -130,27 +150,34 @@ class MainActivity : ComponentActivity() {
                             NavigationBarItem(
                                 selected = selectedTab == 0,
                                 onClick = { selectedTab = 0 },
-                                icon = { Icon(Icons.Rounded.Mic, null) },
-                                label = { Text("Cockpit") },
+                                icon = { Icon(Icons.Rounded.AccountCircle, null) },
+                                label = { Text("Brain") },
                                 colors = navColors
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
-                                icon = { Icon(Icons.Rounded.Security, null) },
-                                label = { Text("Setup") },
+                                icon = { Icon(Icons.Rounded.Mic, null) },
+                                label = { Text("Cockpit") },
                                 colors = navColors
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 2,
                                 onClick = { selectedTab = 2 },
-                                icon = { Icon(Icons.Rounded.History, null) },
-                                label = { Text("Log") },
+                                icon = { Icon(Icons.Rounded.Security, null) },
+                                label = { Text("Setup") },
                                 colors = navColors
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 3,
                                 onClick = { selectedTab = 3 },
+                                icon = { Icon(Icons.Rounded.History, null) },
+                                label = { Text("Log") },
+                                colors = navColors
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 4,
+                                onClick = { selectedTab = 4 },
                                 icon = { Icon(Icons.Rounded.Settings, null) },
                                 label = { Text("Settings") },
                                 colors = navColors
@@ -160,7 +187,61 @@ class MainActivity : ComponentActivity() {
                 ) { innerPadding ->
                     Box(modifier = Modifier.padding(innerPadding)) {
                         when (selectedTab) {
-                            0 -> CockpitScreen(
+                            0 -> LoginScreen(
+                                settings = settings,
+                                authMessage = currentAuthMessage,
+                                bridgeTestStatus = bridgeTestStatus,
+                                isBusy = isAuthBusy,
+                                onUpdateSettings = { transform -> app.settingsRepository.update(transform) },
+                                onGoogleSignIn = {
+                                    authMessage.value = null
+                                    val result = app.googleOAuthManager.startSignIn(
+                                        clientId = settings.googleOAuthClientId,
+                                        includeCloudPlatformScope = settings.googleIncludeCloudScope
+                                    )
+                                    result.onFailure { err ->
+                                        authMessage.value = err.message ?: "Could not launch Google Sign-In."
+                                    }
+                                },
+                                onGoogleSignOut = {
+                                    coroutineScope.launch {
+                                        authBusy.value = true
+                                        app.googleOAuthManager.revokeToken(
+                                            settings.googleRefreshToken.ifBlank { settings.googleAccessToken }
+                                        )
+                                        app.settingsRepository.clearGoogleSession()
+                                        authMessage.value = "Signed out from Google."
+                                        authBusy.value = false
+                                    }
+                                },
+                                onTestAndConnectBridge = {
+                                    coroutineScope.launch {
+                                        authBusy.value = true
+                                        bridgeTestStatus = "Testing bridge connection..."
+                                        val client = AntigravityBridgeClient(
+                                            baseUrl = settings.bridgeBaseUrl,
+                                            pairingToken = settings.bridgePairingToken
+                                        )
+                                        client.pingHealth()
+                                            .onSuccess { msg ->
+                                                bridgeTestStatus = msg
+                                                app.settingsRepository.update {
+                                                    it.copy(
+                                                        provider = LlmProvider.ANTIGRAVITY_BRIDGE,
+                                                        onboardingCompleted = true
+                                                    )
+                                                }
+                                                authMessage.value = "Connected to Antigravity CLI Bridge!"
+                                            }
+                                            .onFailure { err ->
+                                                bridgeTestStatus = "Failed: ${err.message}"
+                                            }
+                                        authBusy.value = false
+                                    }
+                                },
+                                onContinueToCockpit = { selectedTab = 1 }
+                            )
+                            1 -> CockpitScreen(
                                 uiState = uiState,
                                 settings = settings,
                                 accessibilityReady = a11yConnected,
@@ -188,10 +269,10 @@ class MainActivity : ComponentActivity() {
                                 onConfirmDecision = { approved ->
                                     app.engine.resolvePendingConfirmation(approved, via = "cockpit button")
                                 },
-                                onOpenPermissions = { selectedTab = 1 },
-                                onOpenSettings = { selectedTab = 3 }
+                                onOpenPermissions = { selectedTab = 2 },
+                                onOpenSettings = { selectedTab = 0 }
                             )
-                            1 -> PermissionsScreen(
+                            2 -> PermissionsScreen(
                                 micGranted = micGranted,
                                 accessibilityConnected = a11yConnected,
                                 overlayGranted = overlayGranted,
@@ -218,18 +299,45 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             )
-                            2 -> ActivityLogScreen(
+                            3 -> ActivityLogScreen(
                                 entries = logs,
                                 onClear = { app.activityLogRepository.clear() }
                             )
-                            3 -> SettingsScreen(
+                            4 -> SettingsScreen(
                                 settings = settings,
-                                onUpdate = { transform -> app.settingsRepository.update(transform) }
+                                onUpdate = { transform -> app.settingsRepository.update(transform) },
+                                onOpenLogin = { selectedTab = 0 }
                             )
                         }
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePotentialOAuthRedirect(intent)
+    }
+
+    private fun handlePotentialOAuthRedirect(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme != "com.skydive.android" || data.path != "/oauth2redirect") return
+
+        val app = application as SkydiveApplication
+        lifecycleScope.launch {
+            authBusy.value = true
+            authMessage.value = "Completing Google Sign-In (${GoogleOAuthPkce.REDIRECT_URI})..."
+            app.googleOAuthManager.handleRedirectUri(data)
+                .onSuccess { session ->
+                    app.settingsRepository.saveGoogleSession(session, selectAntigravity = true)
+                    authMessage.value = "Signed in as ${session.email.ifBlank { "Google Account" }} • Antigravity Cloud active!"
+                }
+                .onFailure { err ->
+                    authMessage.value = err.message ?: "Google Sign-In failed."
+                }
+            authBusy.value = false
         }
     }
 

@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.skydive.android.auth.GoogleAuthSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,8 +36,12 @@ class SettingsRepository(context: Context) {
     }
 
     private fun loadSettings(): SkydiveSettings {
-        val providerName = prefs.getString(KEY_PROVIDER, LlmProvider.OPENAI.name)
-        val provider = runCatching { LlmProvider.valueOf(providerName ?: "") }.getOrDefault(LlmProvider.OPENAI)
+        val providerName = prefs.getString(KEY_PROVIDER, LlmProvider.ANTIGRAVITY_CLOUD.name)
+        val provider = runCatching { LlmProvider.valueOf(providerName ?: "") }.getOrDefault(LlmProvider.ANTIGRAVITY_CLOUD)
+
+        val googleAuthMode = runCatching {
+            GoogleAuthMode.valueOf(prefs.getString(KEY_GOOGLE_AUTH_MODE, GoogleAuthMode.API_KEY.name) ?: "")
+        }.getOrDefault(GoogleAuthMode.API_KEY)
 
         val agentMode = runCatching {
             AgentMode.valueOf(prefs.getString(KEY_AGENT_MODE, AgentMode.ACT.name) ?: "")
@@ -56,7 +61,22 @@ class SettingsRepository(context: Context) {
             ?: SkydiveSettings.DEFAULT_BLOCKED_PACKAGES
 
         return SkydiveSettings(
+            onboardingCompleted = prefs.getBoolean(KEY_ONBOARDING_DONE, false),
             provider = provider,
+            googleAuthMode = googleAuthMode,
+            googleOAuthClientId = prefs.getString(KEY_GOOGLE_OAUTH_CLIENT_ID, "") ?: "",
+            googleIncludeCloudScope = prefs.getBoolean(KEY_GOOGLE_CLOUD_SCOPE, false),
+            googleEmail = prefs.getString(KEY_GOOGLE_EMAIL, "") ?: "",
+            googleDisplayName = prefs.getString(KEY_GOOGLE_NAME, "") ?: "",
+            googleAccessToken = prefs.getString(KEY_GOOGLE_ACCESS_TOKEN, "") ?: "",
+            googleRefreshToken = prefs.getString(KEY_GOOGLE_REFRESH_TOKEN, "") ?: "",
+            googleTokenExpiresAtMs = prefs.getLong(KEY_GOOGLE_EXPIRES_AT, 0L),
+            antigravityAgentId = prefs.getString(KEY_AGY_AGENT_ID, LlmProvider.ANTIGRAVITY_CLOUD.defaultModel)
+                ?: LlmProvider.ANTIGRAVITY_CLOUD.defaultModel,
+            antigravityUnderlyingModel = prefs.getString(KEY_AGY_MODEL, "gemini-4-hydrogen") ?: "gemini-4-hydrogen",
+            bridgeBaseUrl = prefs.getString(KEY_BRIDGE_URL, LlmProvider.ANTIGRAVITY_BRIDGE.defaultBaseUrl)
+                ?: LlmProvider.ANTIGRAVITY_BRIDGE.defaultBaseUrl,
+            bridgePairingToken = prefs.getString(KEY_BRIDGE_TOKEN, "") ?: "",
             openAiApiKey = prefs.getString(KEY_OPENAI_API_KEY, "") ?: "",
             openAiModel = prefs.getString(KEY_OPENAI_MODEL, LlmProvider.OPENAI.defaultModel) ?: LlmProvider.OPENAI.defaultModel,
             geminiApiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: "",
@@ -84,9 +104,50 @@ class SettingsRepository(context: Context) {
         _settings.value = next
     }
 
+    fun saveGoogleSession(session: GoogleAuthSession, selectAntigravity: Boolean = true) {
+        update { s ->
+            s.copy(
+                googleAuthMode = GoogleAuthMode.OAUTH_GOOGLE,
+                googleEmail = session.email,
+                googleDisplayName = session.displayName,
+                googleAccessToken = session.accessToken,
+                googleRefreshToken = session.refreshToken.ifBlank { s.googleRefreshToken },
+                googleTokenExpiresAtMs = session.expiresAtEpochMs,
+                provider = if (selectAntigravity) LlmProvider.ANTIGRAVITY_CLOUD else s.provider,
+                onboardingCompleted = true
+            )
+        }
+    }
+
+    fun clearGoogleSession() {
+        update { s ->
+            s.copy(
+                googleAuthMode = GoogleAuthMode.API_KEY,
+                googleEmail = "",
+                googleDisplayName = "",
+                googleAccessToken = "",
+                googleRefreshToken = "",
+                googleTokenExpiresAtMs = 0L
+            )
+        }
+    }
+
     private fun saveSettings(s: SkydiveSettings) {
         prefs.edit()
+            .putBoolean(KEY_ONBOARDING_DONE, s.onboardingCompleted)
             .putString(KEY_PROVIDER, s.provider.name)
+            .putString(KEY_GOOGLE_AUTH_MODE, s.googleAuthMode.name)
+            .putString(KEY_GOOGLE_OAUTH_CLIENT_ID, s.googleOAuthClientId)
+            .putBoolean(KEY_GOOGLE_CLOUD_SCOPE, s.googleIncludeCloudScope)
+            .putString(KEY_GOOGLE_EMAIL, s.googleEmail)
+            .putString(KEY_GOOGLE_NAME, s.googleDisplayName)
+            .putString(KEY_GOOGLE_ACCESS_TOKEN, s.googleAccessToken)
+            .putString(KEY_GOOGLE_REFRESH_TOKEN, s.googleRefreshToken)
+            .putLong(KEY_GOOGLE_EXPIRES_AT, s.googleTokenExpiresAtMs)
+            .putString(KEY_AGY_AGENT_ID, s.antigravityAgentId)
+            .putString(KEY_AGY_MODEL, s.antigravityUnderlyingModel)
+            .putString(KEY_BRIDGE_URL, s.bridgeBaseUrl)
+            .putString(KEY_BRIDGE_TOKEN, s.bridgePairingToken)
             .putString(KEY_OPENAI_API_KEY, s.openAiApiKey)
             .putString(KEY_OPENAI_MODEL, s.openAiModel)
             .putString(KEY_GEMINI_API_KEY, s.geminiApiKey)
@@ -112,7 +173,20 @@ class SettingsRepository(context: Context) {
         private const val TAG = "SettingsRepository"
         private const val PREFS_NAME = "skydive_secure_prefs"
         private const val PREFS_FALLBACK_NAME = "skydive_prefs"
+        private const val KEY_ONBOARDING_DONE = "onboarding_done"
         private const val KEY_PROVIDER = "provider"
+        private const val KEY_GOOGLE_AUTH_MODE = "google_auth_mode"
+        private const val KEY_GOOGLE_OAUTH_CLIENT_ID = "google_oauth_client_id"
+        private const val KEY_GOOGLE_CLOUD_SCOPE = "google_cloud_scope"
+        private const val KEY_GOOGLE_EMAIL = "google_email"
+        private const val KEY_GOOGLE_NAME = "google_display_name"
+        private const val KEY_GOOGLE_ACCESS_TOKEN = "google_access_token"
+        private const val KEY_GOOGLE_REFRESH_TOKEN = "google_refresh_token"
+        private const val KEY_GOOGLE_EXPIRES_AT = "google_expires_at"
+        private const val KEY_AGY_AGENT_ID = "agy_agent_id"
+        private const val KEY_AGY_MODEL = "agy_model"
+        private const val KEY_BRIDGE_URL = "bridge_url"
+        private const val KEY_BRIDGE_TOKEN = "bridge_token"
         private const val KEY_OPENAI_API_KEY = "openai_api_key"
         private const val KEY_OPENAI_MODEL = "openai_model"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"

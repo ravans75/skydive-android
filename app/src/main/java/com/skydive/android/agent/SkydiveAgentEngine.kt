@@ -3,6 +3,7 @@ package com.skydive.android.agent
 import android.content.Context
 import com.skydive.android.accessibility.AppLauncher
 import com.skydive.android.accessibility.SkydiveAccessibilityService
+import com.skydive.android.auth.GoogleOAuthManager
 import com.skydive.android.capture.ScreenCaptureManager
 import com.skydive.android.data.ActivityLogEntry
 import com.skydive.android.data.ActivityLogRepository
@@ -46,7 +47,8 @@ class SkydiveAgentEngine(
     private val context: Context,
     private val settingsRepo: SettingsRepository,
     private val logRepo: ActivityLogRepository,
-    val captureManager: ScreenCaptureManager
+    val captureManager: ScreenCaptureManager,
+    private val googleOAuthManager: GoogleOAuthManager
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -258,7 +260,7 @@ class SkydiveAgentEngine(
     private fun startAgentLoop(goal: String) {
         val settings = settingsRepo.settings.value
         if (!settings.isConfigured) {
-            val msg = "Add your ${settings.provider.displayName} API key in Settings first."
+            val msg = "Sign in or configure ${settings.provider.displayName} in Account & Brain first."
             setState(AgentLifecycleState.ERROR, msg)
             scope.launch { voiceOutput.speakAndAwait(msg, settings.ttsRate, settings.ttsEnabled) }
             return
@@ -282,7 +284,20 @@ class SkydiveAgentEngine(
         )
 
         activeTaskJob = scope.launch {
-            val llm = LlmFactory.create(settings)
+            val llm = LlmFactory.create(settings) {
+                val latest = settingsRepo.settings.value
+                val session = latest.googleSession
+                if (!session.isSignedIn) return@create null
+                if (session.isAccessTokenValid) return@create session.accessToken
+                val refreshed = googleOAuthManager.refreshAccessToken(latest.googleOAuthClientId, session)
+                    .getOrNull()
+                if (refreshed != null) {
+                    settingsRepo.saveGoogleSession(refreshed, selectAntigravity = false)
+                    refreshed.accessToken
+                } else {
+                    null
+                }
+            }
             val maxSteps = settings.maxStepsPerTask
             var lastActionSig = ""
             var repeatCount = 0

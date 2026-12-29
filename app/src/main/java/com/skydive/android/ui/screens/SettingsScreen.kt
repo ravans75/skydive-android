@@ -52,7 +52,8 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     settings: SkydiveSettings,
-    onUpdate: ((SkydiveSettings) -> SkydiveSettings) -> Unit
+    onUpdate: ((SkydiveSettings) -> SkydiveSettings) -> Unit,
+    onOpenLogin: () -> Unit = {}
 ) {
     var showKey by remember { mutableStateOf(false) }
 
@@ -72,7 +73,7 @@ fun SettingsScreen(
         )
 
         // Provider Card
-        SectionCard(title = "AI Backend") {
+        SectionCard(title = "AI Brain & Account") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LlmProvider.entries.forEach { p ->
                     val selected = settings.provider == p
@@ -91,6 +92,58 @@ fun SettingsScreen(
             Spacer(Modifier.height(10.dp))
 
             when (settings.provider) {
+                LlmProvider.ANTIGRAVITY_CLOUD -> {
+                    Text(
+                        text = if (settings.googleSession.isSignedIn) {
+                            "Signed in as ${settings.googleEmail.ifBlank { "Google Account" }} (OAuth 2.0 PKCE)"
+                        } else if (settings.geminiApiKey.isNotBlank()) {
+                            "Using Gemini API key for Antigravity Cloud"
+                        } else {
+                            "Not signed in yet — tap Manage Sign-In & Brain below"
+                        },
+                        color = SkydiveColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = settings.antigravityAgentId,
+                        onValueChange = { v -> onUpdate { it.copy(antigravityAgentId = v.trim()) } },
+                        label = { Text("Managed Agent ID") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = settings.antigravityUnderlyingModel,
+                        onValueChange = { v -> onUpdate { it.copy(antigravityUnderlyingModel = v.trim()) } },
+                        label = { Text("Model (e.g., gemini-4-hydrogen, gemini-4-neon)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                LlmProvider.ANTIGRAVITY_BRIDGE -> {
+                    OutlinedTextField(
+                        value = settings.bridgeBaseUrl,
+                        onValueChange = { v -> onUpdate { it.copy(bridgeBaseUrl = v.trim()) } },
+                        label = { Text("Companion Bridge URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = settings.bridgePairingToken,
+                        onValueChange = { v -> onUpdate { it.copy(bridgePairingToken = v.trim()) } },
+                        label = { Text("Bridge Pairing Token") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showKey = !showKey }) {
+                                Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null)
+                            }
+                        }
+                    )
+                }
                 LlmProvider.OPENAI -> {
                     OutlinedTextField(
                         value = settings.openAiApiKey,
@@ -169,6 +222,15 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            androidx.compose.material3.OutlinedButton(
+                onClick = onOpenLogin,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Manage Google Sign-In & CLI Bridge")
             }
         }
 
