@@ -12,5 +12,6 @@
 *.aab
 *.keystore
 *.jks
+keystore.properties
 google-services.json
 .env
