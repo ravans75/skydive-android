@@ -97,7 +97,6 @@ object SafetyGuard {
             val idx = when (action) {
                 is AgentAction.TypeText -> action.nodeIndex
                 is AgentAction.PasteText -> action.nodeIndex
-                else -> null
             }
             val targetNode = idx?.let { i -> screen.nodes.firstOrNull { it.index == i } }
                 ?: screen.nodes.firstOrNull { it.isFocused && it.isEditable }

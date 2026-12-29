@@ -6,6 +6,8 @@ import com.skydive.android.auth.GoogleOAuthManager
 import com.skydive.android.capture.ScreenCaptureManager
 import com.skydive.android.data.ActivityLogRepository
 import com.skydive.android.data.SettingsRepository
+import com.skydive.android.local.LocalLiteRtRuntime
+import com.skydive.android.local.LocalModelManager
 
 class SkydiveApplication : Application() {
 
@@ -21,6 +23,12 @@ class SkydiveApplication : Application() {
     lateinit var googleOAuthManager: GoogleOAuthManager
         private set
 
+    lateinit var localModelManager: LocalModelManager
+        private set
+
+    lateinit var localLiteRtRuntime: LocalLiteRtRuntime
+        private set
+
     lateinit var engine: SkydiveAgentEngine
         private set
 
@@ -30,17 +38,22 @@ class SkydiveApplication : Application() {
         activityLogRepository = ActivityLogRepository()
         captureManager = ScreenCaptureManager(this)
         googleOAuthManager = GoogleOAuthManager(this)
+        localModelManager = LocalModelManager(this)
+        localLiteRtRuntime = LocalLiteRtRuntime(this)
         engine = SkydiveAgentEngine(
             context = this,
             settingsRepo = settingsRepository,
             logRepo = activityLogRepository,
             captureManager = captureManager,
-            googleOAuthManager = googleOAuthManager
+            googleOAuthManager = googleOAuthManager,
+            localLiteRtRuntime = localLiteRtRuntime,
+            localModelManager = localModelManager
         )
     }
 
     override fun onTerminate() {
         engine.release()
+        localLiteRtRuntime.release()
         super.onTerminate()
     }
 }

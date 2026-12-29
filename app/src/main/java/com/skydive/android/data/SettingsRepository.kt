@@ -75,6 +75,9 @@ class SettingsRepository(context: Context) {
             onboardingCompleted = prefs.getBoolean(KEY_ONBOARDING_DONE, false),
             activePresetId = prefs.getString(KEY_ACTIVE_PRESET, "gemini_helium") ?: "gemini_helium",
             provider = provider,
+            localModelId = prefs.getString(KEY_LOCAL_MODEL_ID, "gemma4_e4b") ?: "gemma4_e4b",
+            localCustomModelPath = prefs.getString(KEY_LOCAL_CUSTOM_PATH, "") ?: "",
+            localBackendName = prefs.getString(KEY_LOCAL_BACKEND, "AUTO_GPU") ?: "AUTO_GPU",
             googleAuthMode = googleAuthMode,
             googleOAuthClientId = prefs.getString(KEY_GOOGLE_OAUTH_CLIENT_ID, "") ?: "",
             googleIncludeCloudScope = prefs.getBoolean(KEY_GOOGLE_CLOUD_SCOPE, false),
@@ -157,6 +160,9 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_ONBOARDING_DONE, s.onboardingCompleted)
             .putString(KEY_ACTIVE_PRESET, s.activePresetId)
             .putString(KEY_PROVIDER, s.provider.name)
+            .putString(KEY_LOCAL_MODEL_ID, s.localModelId)
+            .putString(KEY_LOCAL_CUSTOM_PATH, s.localCustomModelPath)
+            .putString(KEY_LOCAL_BACKEND, s.localBackendName)
             .putString(KEY_GOOGLE_AUTH_MODE, s.googleAuthMode.name)
             .putString(KEY_GOOGLE_OAUTH_CLIENT_ID, s.googleOAuthClientId)
             .putBoolean(KEY_GOOGLE_CLOUD_SCOPE, s.googleIncludeCloudScope)
@@ -201,6 +207,9 @@ class SettingsRepository(context: Context) {
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
         private const val KEY_ACTIVE_PRESET = "active_preset"
         private const val KEY_PROVIDER = "provider"
+        private const val KEY_LOCAL_MODEL_ID = "local_model_id"
+        private const val KEY_LOCAL_CUSTOM_PATH = "local_custom_path"
+        private const val KEY_LOCAL_BACKEND = "local_backend"
         private const val KEY_GOOGLE_AUTH_MODE = "google_auth_mode"
         private const val KEY_GOOGLE_OAUTH_CLIENT_ID = "google_oauth_client_id"
         private const val KEY_GOOGLE_CLOUD_SCOPE = "google_cloud_scope"

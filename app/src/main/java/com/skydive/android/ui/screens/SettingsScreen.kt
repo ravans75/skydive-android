@@ -92,6 +92,13 @@ fun SettingsScreen(
             Spacer(Modifier.height(10.dp))
 
             when (settings.provider) {
+                LlmProvider.LOCAL_LITERT -> {
+                    Text(
+                        text = "Running offline on-device via LiteRT-LM\nActive model: ${settings.activeModel}\nBackend: ${settings.localBackendName}\n\nManage downloads, import .litertlm files, or unload RAM in the Brain tab.",
+                        color = SkydiveColors.Cyan,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 LlmProvider.ANTIGRAVITY_CLOUD -> {
                     Text(
                         text = if (settings.googleSession.isSignedIn) {

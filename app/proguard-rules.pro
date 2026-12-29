@@ -2,9 +2,16 @@
 -keep class com.skydive.android.agent.** { *; }
 -keep class com.skydive.android.auth.** { *; }
 -keep class com.skydive.android.llm.** { *; }
+-keep class com.skydive.android.local.** { *; }
 -keep class com.skydive.android.data.** { *; }
 -keep class com.skydive.android.accessibility.SkydiveAccessibilityService { *; }
 -keep class com.skydive.android.service.SkydiveForegroundService { *; }
+
+# Keep Google AI Edge LiteRT-LM JNI bindings intact under R8
+-keep class com.google.ai.edge.litertlm.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**
+-dontwarn com.google.ai.edge.litert.**
 
 # Keep OkHttp / Security Crypto / Tink internals clean under R8
 -keep class com.google.crypto.tink.** { *; }

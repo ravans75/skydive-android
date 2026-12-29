@@ -14,6 +14,8 @@ import com.skydive.android.data.LogStatus
 import com.skydive.android.data.PerceptionMode
 import com.skydive.android.data.SettingsRepository
 import com.skydive.android.llm.LlmFactory
+import com.skydive.android.local.LocalLiteRtRuntime
+import com.skydive.android.local.LocalModelManager
 import com.skydive.android.overlay.OverlayController
 import com.skydive.android.voice.VoiceInputManager
 import com.skydive.android.voice.VoiceOutputManager
@@ -44,14 +46,16 @@ data class AgentUiSnapshot(
 
 /**
  * Core real-time voice-to-action orchestrator inspired by GPT Skydive.
- * Coordinates: Voice I/O <-> Accessibility/Vision perception <-> Pluggable LLM <-> SafetyGuard <-> Overlay cues.
+ * Coordinates: Voice I/O <-> Accessibility/Vision perception <-> Pluggable LLM (Cloud or On-Device) <-> SafetyGuard <-> Overlay cues.
  */
 class SkydiveAgentEngine(
     private val context: Context,
     private val settingsRepo: SettingsRepository,
     private val logRepo: ActivityLogRepository,
     val captureManager: ScreenCaptureManager,
-    private val googleOAuthManager: GoogleOAuthManager
+    private val googleOAuthManager: GoogleOAuthManager,
+    private val localLiteRtRuntime: LocalLiteRtRuntime,
+    private val localModelManager: LocalModelManager
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -287,19 +291,30 @@ class SkydiveAgentEngine(
         )
 
         activeTaskJob = scope.launch {
-            val llm = LlmFactory.create(settings) {
-                val latest = settingsRepo.settings.value
-                val session = latest.googleSession
-                if (!session.isSignedIn) return@create null
-                if (session.isAccessTokenValid) return@create session.accessToken
-                val refreshed = googleOAuthManager.refreshAccessToken(latest.googleOAuthClientId, session)
-                    .getOrNull()
-                if (refreshed != null) {
-                    settingsRepo.saveGoogleSession(refreshed, selectAntigravity = false)
-                    refreshed.accessToken
-                } else {
-                    null
+            val llm = runCatching {
+                LlmFactory.create(
+                    settings = settings,
+                    localRuntime = localLiteRtRuntime,
+                    localModelManager = localModelManager
+                ) {
+                    val latest = settingsRepo.settings.value
+                    val session = latest.googleSession
+                    if (!session.isSignedIn) return@create null
+                    if (session.isAccessTokenValid) return@create session.accessToken
+                    val refreshed = googleOAuthManager.refreshAccessToken(latest.googleOAuthClientId, session)
+                        .getOrNull()
+                    if (refreshed != null) {
+                        settingsRepo.saveGoogleSession(refreshed, selectAntigravity = false)
+                        refreshed.accessToken
+                    } else {
+                        null
+                    }
                 }
+            }.getOrElse { err ->
+                val msg = err.message ?: "Brain not configured"
+                setState(AgentLifecycleState.ERROR, msg)
+                voiceOutput.speakAndAwait(msg, settings.ttsRate, settings.ttsEnabled)
+                return@launch
             }
             val maxSteps = settings.maxStepsPerTask
             var lastActionSig = ""
@@ -438,9 +453,9 @@ class SkydiveAgentEngine(
                 if (verdict.needsConfirmation) {
                     val deferred = CompletableDeferred<Boolean>()
                     pendingConfirmation = deferred
+                    val confirmAct = plan.action as? AgentAction.ConfirmPause
                     val timeoutSec = when {
-                        plan.action is AgentAction.ConfirmPause ->
-                            ((plan.action as AgentAction.ConfirmPause).durationMs / 1000L).toInt().coerceIn(3, 60)
+                        confirmAct != null -> (confirmAct.durationMs / 1000L).toInt().coerceIn(3, 60)
                         currentSettings.confirmAutoCancelSec > 0 -> currentSettings.confirmAutoCancelSec
                         else -> 0
                     }
@@ -460,9 +475,9 @@ class SkydiveAgentEngine(
 
                     // Optional timed countdown that safely auto-cancels when it expires
                     val timerJob = if (timeoutSec > 0) {
-                        scope.launch {
+                        scope.launch timer@{
                             for (sec in timeoutSec downTo 1) {
-                                if (deferred.isCompleted) return@launch
+                                if (deferred.isCompleted) return@timer
                                 _uiState.value = _uiState.value.copy(confirmRemainingSec = sec)
                                 delay(1000L)
                             }
@@ -479,8 +494,8 @@ class SkydiveAgentEngine(
                         setState(AgentLifecycleState.IDLE, "Cancelled sensitive action")
                         return@launch
                     }
-                    if (plan.action is AgentAction.ConfirmPause) {
-                        history += "User approved review pause: ${(plan.action as AgentAction.ConfirmPause).message}"
+                    if (confirmAct != null) {
+                        history += "User approved review pause: ${confirmAct.message}"
                         continue
                     }
                 }

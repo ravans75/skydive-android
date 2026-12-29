@@ -30,17 +30,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ScreenShare
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.StopScreenShare
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.StopScreenShare
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -275,7 +275,12 @@ fun CockpitScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(9.dp)
@@ -283,7 +288,7 @@ fun CockpitScreen(
                                 .background(if (isLiveStreaming) SkydiveColors.Danger else SkydiveColors.TextSecondary)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (isLiveStreaming) "LIVE VIDEO SCREEN SHARE" else "Live Video Screen Share",
                                 color = SkydiveColors.TextPrimary,
@@ -304,15 +309,19 @@ fun CockpitScreen(
 
                     OutlinedButton(
                         onClick = { if (isLiveStreaming) onStopLiveShare() else onStartLiveShare() },
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (isLiveStreaming) SkydiveColors.Danger else SkydiveColors.Cyan),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = if (isLiveStreaming) SkydiveColors.Danger else SkydiveColors.Cyan
+                        )
                     ) {
                         Icon(
-                            imageVector = if (isLiveStreaming) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
+                            imageVector = if (isLiveStreaming) Icons.AutoMirrored.Rounded.StopScreenShare else Icons.AutoMirrored.Rounded.ScreenShare,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isLiveStreaming) "Stop" else "Share")
+                        Text(if (isLiveStreaming) "Stop" else "Share", maxLines = 1)
                     }
                 }
 
@@ -522,7 +531,8 @@ fun CockpitScreen(
                 },
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (uiState.overlayVisible) SkydiveColors.SurfaceVariant else SkydiveColors.Primary
+                    containerColor = if (uiState.overlayVisible) SkydiveColors.SurfaceVariant else SkydiveColors.Primary,
+                    contentColor = if (uiState.overlayVisible) SkydiveColors.TextPrimary else SkydiveColors.Background
                 ),
                 shape = RoundedCornerShape(14.dp)
             ) {

@@ -81,6 +81,11 @@ class MainActivity : ComponentActivity() {
                 val streamResolution by app.captureManager.streamResolution.collectAsState()
                 val streamError by app.captureManager.streamError.collectAsState()
                 val livePreviewFrame by app.captureManager.livePreviewFrame.collectAsState()
+                val downloadState by app.localModelManager.downloadState.collectAsState()
+                val downloadedModelIds by app.localModelManager.downloadedIds.collectAsState()
+                val importedCustomPath by app.localModelManager.importedCustomPath.collectAsState()
+                val localRuntimeStatus by app.localLiteRtRuntime.status.collectAsState()
+                val localModelLoaded by app.localLiteRtRuntime.isLoaded.collectAsState()
                 val currentAuthMessage by authMessage.collectAsState()
                 val isAuthBusy by authBusy.collectAsState()
 
@@ -98,8 +103,8 @@ class MainActivity : ComponentActivity() {
                             hasPermission(Manifest.permission.POST_NOTIFICATIONS)
                     )
                 }
+                var availableBytes by remember { mutableStateOf(app.localModelManager.getAvailableBytes()) }
 
-                // Keep Accessibility status live whenever service binds/unbinds OR user returns from Settings
                 val effectiveA11yStatus = if (a11yFlowConnected && SkydiveAccessibilityService.instance != null) {
                     AccessibilityStatus.CONNECTED
                 } else {
@@ -115,6 +120,8 @@ class MainActivity : ComponentActivity() {
                             accessibilityStatus = AccessibilityStateHelper.checkStatus(this@MainActivity)
                             notificationsGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                                 hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+                            app.localModelManager.refreshCatalog()
+                            availableBytes = app.localModelManager.getAvailableBytes()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -131,6 +138,30 @@ class MainActivity : ComponentActivity() {
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     notificationsGranted = granted
+                }
+
+                val importModelLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        coroutineScope.launch {
+                            app.localModelManager.importLocalModel(uri)
+                                .onSuccess { path ->
+                                    app.settingsRepository.update {
+                                        it.copy(
+                                            provider = LlmProvider.LOCAL_LITERT,
+                                            localCustomModelPath = path,
+                                            onboardingCompleted = true
+                                        )
+                                    }
+                                    availableBytes = app.localModelManager.getAvailableBytes()
+                                    authMessage.value = "Imported & activated ${path.substringAfterLast('/')}"
+                                }
+                                .onFailure { err ->
+                                    authMessage.value = err.message ?: "Import failed"
+                                }
+                        }
+                    }
                 }
 
                 val projectionLauncher = rememberLauncherForActivityResult(
@@ -217,10 +248,65 @@ class MainActivity : ComponentActivity() {
                                 authMessage = currentAuthMessage,
                                 bridgeTestStatus = bridgeTestStatus,
                                 isBusy = isAuthBusy,
+                                downloadState = downloadState,
+                                downloadedModelIds = downloadedModelIds,
+                                importedCustomPath = importedCustomPath,
+                                localRuntimeStatus = localRuntimeStatus,
+                                localModelLoaded = localModelLoaded,
+                                availableStorageBytes = availableBytes,
                                 onUpdateSettings = { transform -> app.settingsRepository.update(transform) },
                                 onApplyPreset = { preset ->
                                     app.settingsRepository.applyPreset(preset)
                                     authMessage.value = "Preset selected: ${preset.name} (${preset.model})"
+                                    coroutineScope.launch { app.localLiteRtRuntime.unload() }
+                                },
+                                onDownloadLocalModel = { spec ->
+                                    authMessage.value = null
+                                    app.localModelManager.startDownload(spec)
+                                },
+                                onCancelLocalDownload = { app.localModelManager.cancelDownload() },
+                                onDeleteLocalModel = { spec ->
+                                    coroutineScope.launch {
+                                        if (settings.localModelId == spec.id) {
+                                            app.localLiteRtRuntime.unload()
+                                        }
+                                        app.localModelManager.deleteModel(spec)
+                                        availableBytes = app.localModelManager.getAvailableBytes()
+                                        authMessage.value = "Deleted ${spec.name}"
+                                    }
+                                },
+                                onActivateLocalModel = { spec ->
+                                    app.settingsRepository.update {
+                                        it.copy(
+                                            provider = LlmProvider.LOCAL_LITERT,
+                                            localModelId = spec.id,
+                                            localCustomModelPath = "",
+                                            perceptionMode = spec.recommendedPerception,
+                                            onboardingCompleted = true
+                                        )
+                                    }
+                                    authMessage.value = "Offline brain active: ${spec.name} (${spec.recommendedPerception.label})"
+                                    selectedTab = 1
+                                },
+                                onActivateImportedLocalModel = { path ->
+                                    app.settingsRepository.update {
+                                        it.copy(
+                                            provider = LlmProvider.LOCAL_LITERT,
+                                            localCustomModelPath = path,
+                                            onboardingCompleted = true
+                                        )
+                                    }
+                                    authMessage.value = "Offline brain active: ${path.substringAfterLast('/')}"
+                                    selectedTab = 1
+                                },
+                                onImportLocalModel = {
+                                    importModelLauncher.launch(arrayOf("*/*"))
+                                },
+                                onUnloadLocalModel = {
+                                    coroutineScope.launch {
+                                        app.localLiteRtRuntime.unload()
+                                        authMessage.value = "Unloaded local model from RAM."
+                                    }
                                 },
                                 onGoogleSignIn = {
                                     authMessage.value = null
@@ -325,7 +411,14 @@ class MainActivity : ComponentActivity() {
                                 streamResolution = streamResolution,
                                 streamError = streamError,
                                 notificationsGranted = notificationsGranted,
-                                brainConfigured = settings.isConfigured,
+                                brainConfigured = if (settings.provider == LlmProvider.LOCAL_LITERT) {
+                                    app.localModelManager.resolveModelPath(
+                                        settings.localModelId,
+                                        settings.localCustomModelPath
+                                    ) != null
+                                } else {
+                                    settings.isConfigured
+                                },
                                 brainLabel = "${settings.provider.displayName} • ${settings.activeModel}",
                                 onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                                 onOpenAccessibility = {

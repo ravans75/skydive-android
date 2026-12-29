@@ -107,7 +107,13 @@ class AntigravityCloudClient(
             put("input", inputPayload)
             put("store", false)
             if (underlyingModel.isNotBlank()) {
-                put("agent_config", JSONObject().put("model", underlyingModel.trim()))
+                val cfg = JSONObject().put("model", underlyingModel.trim())
+                if (underlyingModel.contains("helium", ignoreCase = true)) {
+                    cfg.put("thinking_level", "minimal")
+                } else if (underlyingModel.contains("gemini-4", ignoreCase = true)) {
+                    cfg.put("thinking_level", "low")
+                }
+                put("agent_config", cfg)
             }
         }
     }

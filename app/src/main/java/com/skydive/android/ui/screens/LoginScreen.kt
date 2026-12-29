@@ -2,7 +2,6 @@ package com.skydive.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -24,8 +23,11 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -37,6 +39,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -62,6 +65,11 @@ import com.skydive.android.data.BrainPresets
 import com.skydive.android.data.GoogleAuthMode
 import com.skydive.android.data.LlmProvider
 import com.skydive.android.data.SkydiveSettings
+import com.skydive.android.local.LocalBackendPreference
+import com.skydive.android.local.LocalModelCatalog
+import com.skydive.android.local.LocalModelSpec
+import com.skydive.android.local.ModelDownloadState
+import com.skydive.android.local.formatBytes
 import com.skydive.android.ui.theme.SkydiveColors
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -71,8 +79,21 @@ fun LoginScreen(
     authMessage: String?,
     bridgeTestStatus: String?,
     isBusy: Boolean,
+    downloadState: ModelDownloadState,
+    downloadedModelIds: Set<String>,
+    importedCustomPath: String?,
+    localRuntimeStatus: String,
+    localModelLoaded: Boolean,
+    availableStorageBytes: Long,
     onUpdateSettings: ((SkydiveSettings) -> SkydiveSettings) -> Unit,
     onApplyPreset: (BrainPreset) -> Unit,
+    onDownloadLocalModel: (LocalModelSpec) -> Unit,
+    onCancelLocalDownload: () -> Unit,
+    onDeleteLocalModel: (LocalModelSpec) -> Unit,
+    onActivateLocalModel: (LocalModelSpec) -> Unit,
+    onActivateImportedLocalModel: (String) -> Unit,
+    onImportLocalModel: () -> Unit,
+    onUnloadLocalModel: () -> Unit,
     onGoogleSignIn: () -> Unit,
     onGoogleSignOut: () -> Unit,
     onTestAndConnectBridge: () -> Unit,
@@ -102,7 +123,7 @@ fun LoginScreen(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Pick a 1-tap free brain preset, sign in with Google, or pair your local `agy` CLI.",
+                text = "Run offline on your phone (LiteRT-LM), pick a free cloud preset, sign in with Google, or pair `agy` CLI.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = SkydiveColors.TextSecondary
             )
@@ -125,11 +146,211 @@ fun LoginScreen(
             }
         }
 
-        // 1-Tap Free Brain Presets Card
+        // ON-DEVICE LOCAL LLM (LiteRT-LM) — 100% OFFLINE, NO API KEY, ZERO TIMEOUTS!
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = SkydiveColors.Surface),
-            border = BorderStroke(1.5.dp, SkydiveColors.Success.copy(alpha = 0.65f)),
+            border = BorderStroke(
+                1.5.dp,
+                if (settings.provider == LlmProvider.LOCAL_LITERT) SkydiveColors.Cyan else SkydiveColors.Border
+            ),
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.Memory, null, tint = SkydiveColors.Cyan)
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = "On-Device Local Brain (Offline)",
+                                color = SkydiveColors.Cyan,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "$localRuntimeStatus • Free storage: ${formatBytes(availableStorageBytes)}",
+                                color = SkydiveColors.TextSecondary,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                    if (localModelLoaded) {
+                        TextButton(onClick = onUnloadLocalModel) {
+                            Text("Unload", color = SkydiveColors.Warning, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+
+                // Hardware backend toggle
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LocalBackendPreference.entries.forEach { pref ->
+                        val active = settings.localBackendName == pref.name
+                        FilterChip(
+                            selected = active,
+                            onClick = { onUpdateSettings { it.copy(localBackendName = pref.name) } },
+                            label = { Text(pref.label, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SkydiveColors.Cyan.copy(alpha = 0.2f),
+                                selectedLabelColor = SkydiveColors.Cyan
+                            )
+                        )
+                    }
+                }
+
+                // Download progress banner
+                if (downloadState.isDownloading) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LinearProgressIndicator(
+                            progress = { downloadState.progress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = SkydiveColors.Cyan
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = downloadState.statusText,
+                                color = SkydiveColors.TextPrimary,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = onCancelLocalDownload) {
+                                Text("Pause", color = SkydiveColors.Warning)
+                            }
+                        }
+                    }
+                } else if (!downloadState.error.isNullOrBlank()) {
+                    Text(
+                        text = downloadState.error,
+                        color = SkydiveColors.Danger,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                } else if (downloadState.statusText.isNotBlank()) {
+                    Text(
+                        text = downloadState.statusText,
+                        color = SkydiveColors.Success,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+
+                // Model cards (Gemma 4 E4B, Gemma 4 E2B, Qwen 3 0.6B)
+                LocalModelCatalog.MODELS.forEach { spec ->
+                    val isDownloaded = spec.id in downloadedModelIds
+                    val isActiveLocal = settings.provider == LlmProvider.LOCAL_LITERT &&
+                        settings.localCustomModelPath.isBlank() &&
+                        settings.localModelId == spec.id
+                    val thisDownloading = downloadState.activeModelId == spec.id
+
+                    Surface(
+                        color = if (isActiveLocal) SkydiveColors.Cyan.copy(alpha = 0.12f) else SkydiveColors.SurfaceVariant.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (isActiveLocal) SkydiveColors.Cyan else SkydiveColors.Border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${spec.name} • ${spec.sizeLabel}",
+                                    color = SkydiveColors.TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Surface(
+                                    color = SkydiveColors.Cyan.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = spec.badge,
+                                        color = SkydiveColors.Cyan,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = spec.description,
+                                color = SkydiveColors.TextSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (isDownloaded) {
+                                    Button(
+                                        onClick = { onActivateLocalModel(spec) },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isActiveLocal) SkydiveColors.Success else SkydiveColors.Cyan,
+                                            contentColor = SkydiveColors.Background
+                                        )
+                                    ) {
+                                        Icon(Icons.Rounded.CheckCircle, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isActiveLocal) "Active Offline Brain" else "Use Offline", fontWeight = FontWeight.Bold)
+                                    }
+                                    IconButton(onClick = { onDeleteLocalModel(spec) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete model", tint = SkydiveColors.Danger)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { if (thisDownloading) onCancelLocalDownload() else onDownloadLocalModel(spec) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (thisDownloading) SkydiveColors.SurfaceVariant else SkydiveColors.Cyan,
+                                            contentColor = if (thisDownloading) SkydiveColors.TextPrimary else SkydiveColors.Background
+                                        )
+                                    ) {
+                                        Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = if (thisDownloading) "Pause Download" else "Download ${spec.sizeLabel} (Wi-Fi)",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Imported custom `.litertlm` file banner + file picker
+                if (!importedCustomPath.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = { onActivateImportedLocalModel(importedCustomPath) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Use Imported: ${importedCustomPath.substringAfterLast('/')}", maxLines = 1)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onImportLocalModel,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Import Local .litertlm File")
+                }
+            }
+        }
+
+        // 1-Tap Free Cloud Brain Presets Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = SkydiveColors.Surface),
+            border = BorderStroke(1.dp, SkydiveColors.Success.copy(alpha = 0.55f)),
             shape = RoundedCornerShape(18.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -137,7 +358,7 @@ fun LoginScreen(
                     Icon(Icons.Rounded.Bolt, null, tint = SkydiveColors.Success)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "1-Tap Free Brain Presets",
+                        text = "1-Tap Free Cloud Brain Presets",
                         color = SkydiveColors.Success,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
@@ -149,7 +370,7 @@ fun LoginScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     BrainPresets.ALL.forEach { preset ->
-                        val active = settings.activePresetId == preset.id
+                        val active = settings.provider != LlmProvider.LOCAL_LITERT && settings.activePresetId == preset.id
                         FilterChip(
                             selected = active,
                             onClick = { onApplyPreset(preset) },
@@ -166,36 +387,18 @@ fun LoginScreen(
                     }
                 }
 
-                // Active preset details & key input
                 Surface(
                     color = SkydiveColors.SurfaceVariant.copy(alpha = 0.6f),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = selectedPreset.name,
-                                color = SkydiveColors.TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Surface(
-                                color = SkydiveColors.Success.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = selectedPreset.badge,
-                                    color = SkydiveColors.Success,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "${selectedPreset.name} • ${selectedPreset.badge}",
+                            color = SkydiveColors.TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                         Text(
                             text = selectedPreset.description,
                             color = SkydiveColors.TextSecondary,
@@ -268,13 +471,12 @@ fun LoginScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SkydiveColors.Success)
-                ) {
-                    Text(
-                        text = "Use ${selectedPreset.name} & Open Cockpit",
-                        color = SkydiveColors.Background,
-                        fontWeight = FontWeight.Bold
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SkydiveColors.Success,
+                        contentColor = SkydiveColors.Background
                     )
+                ) {
+                    Text("Use ${selectedPreset.name} & Open Cockpit", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -345,12 +547,6 @@ fun LoginScreen(
                     )
                 }
 
-                Text(
-                    text = "Powers Antigravity Cloud (antigravity-preview-09-2026) via your own Google Cloud OAuth Client ID.",
-                    color = SkydiveColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall
-                )
-
                 OutlinedTextField(
                     value = settings.googleOAuthClientId,
                     onValueChange = { v -> onUpdateSettings { it.copy(googleOAuthClientId = v.trim()) } },
@@ -381,21 +577,6 @@ fun LoginScreen(
                     )
                 }
 
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("gemini-helium", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon").forEach { m ->
-                        val selected = settings.antigravityUnderlyingModel == m
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onUpdateSettings { it.copy(antigravityUnderlyingModel = m) } },
-                            label = { Text(m, style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SkydiveColors.Primary.copy(alpha = 0.2f),
-                                selectedLabelColor = SkydiveColors.Primary
-                            )
-                        )
-                    }
-                }
-
                 Button(
                     onClick = {
                         onUpdateSettings {
@@ -409,7 +590,10 @@ fun LoginScreen(
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SkydiveColors.Primary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SkydiveColors.Primary,
+                        contentColor = SkydiveColors.Background
+                    )
                 ) {
                     Icon(Icons.Rounded.AccountCircle, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
@@ -442,12 +626,6 @@ fun LoginScreen(
                         fontWeight = FontWeight.Bold
                     )
                 }
-
-                Text(
-                    text = "Pairs your phone to the unmodified `agy` CLI running via companion-bridge/skydive_agy_bridge.py.",
-                    color = SkydiveColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall
-                )
 
                 OutlinedTextField(
                     value = settings.bridgeBaseUrl,
@@ -491,7 +669,6 @@ fun LoginScreen(
             }
         }
 
-        // Section 6 transparency note
         Row(
             modifier = Modifier.padding(horizontal = 4.dp),
             verticalAlignment = Alignment.Top
@@ -504,7 +681,7 @@ fun LoginScreen(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "Section 6 safe: Skydive never extracts internal Antigravity OAuth tokens. Use a 1-tap free preset, your own OAuth Client ID, or the unmodified local `agy` companion bridge.",
+                text = "Local LiteRT-LM runs 100% offline with zero network timeouts or API keys. Cloud presets are Section 6 safe.",
                 color = SkydiveColors.TextSecondary,
                 style = MaterialTheme.typography.labelSmall
             )
@@ -517,7 +694,7 @@ fun LoginScreen(
             },
             modifier = Modifier.align(Alignment.CenterHorizontally)
         ) {
-            Text("Skip / Go to Cockpit", color = SkydiveColors.Primary)
+            Text("Go to Cockpit", color = SkydiveColors.Primary)
         }
     }
 }

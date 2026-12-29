@@ -17,13 +17,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -184,7 +184,7 @@ fun PermissionsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = if (projectionActive) Icons.Rounded.CheckCircle else Icons.Rounded.ScreenShare,
+                        imageVector = if (projectionActive) Icons.Rounded.CheckCircle else Icons.AutoMirrored.Rounded.ScreenShare,
                         contentDescription = null,
                         tint = if (projectionActive) SkydiveColors.Success else SkydiveColors.Cyan,
                         modifier = Modifier.size(28.dp)

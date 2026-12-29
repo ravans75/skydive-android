@@ -3,6 +3,11 @@ package com.skydive.android.data
 import com.skydive.android.auth.GoogleAuthSession
 
 enum class LlmProvider(val displayName: String, val defaultModel: String, val defaultBaseUrl: String) {
+    LOCAL_LITERT(
+        "On-Device (Local)",
+        "gemma4_e4b",
+        ""
+    ),
     ANTIGRAVITY_CLOUD(
         "Antigravity Cloud",
         "antigravity-preview-09-2026",
@@ -67,6 +72,10 @@ data class SkydiveSettings(
     val onboardingCompleted: Boolean = false,
     val activePresetId: String = "gemini_helium",
     val provider: LlmProvider = LlmProvider.GEMINI,
+    // On-device LiteRT-LM local LLM settings (default Gemma 4 E4B for 12 GB RAM phones)
+    val localModelId: String = "gemma4_e4b",
+    val localCustomModelPath: String = "",
+    val localBackendName: String = "AUTO_GPU",
     // Google OAuth 2.0 PKCE (user's own Google Cloud OAuth Client ID)
     val googleAuthMode: GoogleAuthMode = GoogleAuthMode.API_KEY,
     val googleOAuthClientId: String = "",
@@ -119,6 +128,7 @@ data class SkydiveSettings(
 
     val activeApiKey: String
         get() = when (provider) {
+            LlmProvider.LOCAL_LITERT -> ""
             LlmProvider.ANTIGRAVITY_CLOUD -> geminiApiKey
             LlmProvider.ANTIGRAVITY_BRIDGE -> bridgePairingToken
             LlmProvider.OPENAI -> openAiApiKey
@@ -128,6 +138,11 @@ data class SkydiveSettings(
 
     val activeModel: String
         get() = when (provider) {
+            LlmProvider.LOCAL_LITERT -> if (localCustomModelPath.isNotBlank()) {
+                localCustomModelPath.substringAfterLast('/')
+            } else {
+                com.skydive.android.local.LocalModelCatalog.byId(localModelId)?.name ?: "Gemma 4 E4B"
+            }
             LlmProvider.ANTIGRAVITY_CLOUD -> antigravityUnderlyingModel.ifBlank { "gemini-helium" }
             LlmProvider.ANTIGRAVITY_BRIDGE -> "agy CLI"
             LlmProvider.OPENAI -> openAiModel.ifBlank { LlmProvider.OPENAI.defaultModel }
@@ -137,6 +152,7 @@ data class SkydiveSettings(
 
     val isConfigured: Boolean
         get() = when (provider) {
+            LlmProvider.LOCAL_LITERT -> true // Verified against downloaded file inside engine/UI
             LlmProvider.ANTIGRAVITY_CLOUD -> geminiApiKey.isNotBlank() || googleSession.isSignedIn
             LlmProvider.ANTIGRAVITY_BRIDGE -> bridgeBaseUrl.isNotBlank() && bridgePairingToken.isNotBlank()
             LlmProvider.GEMINI -> geminiApiKey.isNotBlank() || googleSession.isSignedIn
