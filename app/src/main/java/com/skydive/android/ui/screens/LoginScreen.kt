@@ -2,6 +2,7 @@ package com.skydive.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -18,12 +19,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -38,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +57,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skydive.android.auth.GoogleOAuthPkce
+import com.skydive.android.data.BrainPreset
+import com.skydive.android.data.BrainPresets
 import com.skydive.android.data.GoogleAuthMode
 import com.skydive.android.data.LlmProvider
 import com.skydive.android.data.SkydiveSettings
@@ -67,6 +72,7 @@ fun LoginScreen(
     bridgeTestStatus: String?,
     isBusy: Boolean,
     onUpdateSettings: ((SkydiveSettings) -> SkydiveSettings) -> Unit,
+    onApplyPreset: (BrainPreset) -> Unit,
     onGoogleSignIn: () -> Unit,
     onGoogleSignOut: () -> Unit,
     onTestAndConnectBridge: () -> Unit,
@@ -75,12 +81,14 @@ fun LoginScreen(
     var showApiKey by remember { mutableStateOf(false) }
     var showBridgeToken by remember { mutableStateOf(false) }
 
+    val selectedPreset = BrainPresets.byId(settings.activePresetId) ?: BrainPresets.ALL.first()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(SkydiveColors.Background)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 22.dp),
+            .padding(horizontal = 20.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Column {
@@ -94,7 +102,7 @@ fun LoginScreen(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Choose how Skydive connects to Google Antigravity or another AI brain.",
+                text = "Pick a 1-tap free brain preset, sign in with Google, or pair your local `agy` CLI.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = SkydiveColors.TextSecondary
             )
@@ -117,7 +125,161 @@ fun LoginScreen(
             }
         }
 
-        // Active Google account card when signed in
+        // 1-Tap Free Brain Presets Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = SkydiveColors.Surface),
+            border = BorderStroke(1.5.dp, SkydiveColors.Success.copy(alpha = 0.65f)),
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Bolt, null, tint = SkydiveColors.Success)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "1-Tap Free Brain Presets",
+                        color = SkydiveColors.Success,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BrainPresets.ALL.forEach { preset ->
+                        val active = settings.activePresetId == preset.id
+                        FilterChip(
+                            selected = active,
+                            onClick = { onApplyPreset(preset) },
+                            label = { Text(preset.name, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SkydiveColors.Success.copy(alpha = 0.22f),
+                                selectedLabelColor = SkydiveColors.Success
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (active) SkydiveColors.Success else SkydiveColors.Border
+                            )
+                        )
+                    }
+                }
+
+                // Active preset details & key input
+                Surface(
+                    color = SkydiveColors.SurfaceVariant.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = selectedPreset.name,
+                                color = SkydiveColors.TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Surface(
+                                color = SkydiveColors.Success.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = selectedPreset.badge,
+                                    color = SkydiveColors.Success,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = selectedPreset.description,
+                            color = SkydiveColors.TextSecondary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = selectedPreset.keySignupHint,
+                            color = SkydiveColors.Cyan,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+
+                if (selectedPreset.provider == LlmProvider.GEMINI) {
+                    OutlinedTextField(
+                        value = settings.geminiApiKey,
+                        onValueChange = { v ->
+                            onUpdateSettings {
+                                it.copy(
+                                    geminiApiKey = v.trim(),
+                                    provider = LlmProvider.GEMINI,
+                                    geminiModel = selectedPreset.model,
+                                    googleAuthMode = GoogleAuthMode.API_KEY
+                                )
+                            }
+                        },
+                        label = { Text("Gemini API Key (Google AI Studio)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showApiKey = !showApiKey }) {
+                                Icon(if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null)
+                            }
+                        }
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = settings.customApiKey,
+                        onValueChange = { v ->
+                            onUpdateSettings {
+                                it.copy(
+                                    customApiKey = v.trim(),
+                                    provider = LlmProvider.CUSTOM
+                                )
+                            }
+                        },
+                        label = {
+                            Text(
+                                if (selectedPreset.requiresApiKey) "${selectedPreset.name} API Key"
+                                else "${selectedPreset.name} API Key (Optional)"
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showApiKey = !showApiKey }) {
+                                Icon(if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null)
+                            }
+                        }
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        onApplyPreset(selectedPreset)
+                        onUpdateSettings { it.copy(onboardingCompleted = true) }
+                        onContinueToCockpit()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = SkydiveColors.Success)
+                ) {
+                    Text(
+                        text = "Use ${selectedPreset.name} & Open Cockpit",
+                        color = SkydiveColors.Background,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // Active Google account banner when signed in
         if (settings.googleSession.isSignedIn) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -152,7 +314,7 @@ fun LoginScreen(
                     }
                     IconButton(onClick = onGoogleSignOut) {
                         Icon(
-                            imageVector = Icons.Rounded.Logout,
+                            imageVector = Icons.AutoMirrored.Rounded.Logout,
                             contentDescription = "Sign out",
                             tint = SkydiveColors.Danger
                         )
@@ -161,7 +323,7 @@ fun LoginScreen(
             }
         }
 
-        // Method 1: Google Sign-In (OAuth 2.0 PKCE) for Antigravity Cloud / Gemini
+        // Google Sign-In (OAuth 2.0 PKCE) for Antigravity Cloud
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = SkydiveColors.Surface),
@@ -176,7 +338,7 @@ fun LoginScreen(
                     Icon(Icons.Rounded.Cloud, null, tint = SkydiveColors.Primary)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Method 1 • Google Sign-In (OAuth 2.0 PKCE)",
+                        text = "Google Sign-In • Antigravity Cloud",
                         color = SkydiveColors.Primary,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
@@ -184,7 +346,7 @@ fun LoginScreen(
                 }
 
                 Text(
-                    text = "Powers Antigravity Cloud (antigravity-preview-09-2026) and Gemini via your own Google Cloud OAuth Client ID.",
+                    text = "Powers Antigravity Cloud (antigravity-preview-09-2026) via your own Google Cloud OAuth Client ID.",
                     color = SkydiveColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -199,7 +361,7 @@ fun LoginScreen(
                 )
 
                 Text(
-                    text = "Redirect URI to register in Google Cloud Console:\n${GoogleOAuthPkce.REDIRECT_URI}",
+                    text = "Redirect URI: ${GoogleOAuthPkce.REDIRECT_URI}",
                     color = SkydiveColors.Cyan,
                     style = MaterialTheme.typography.labelSmall
                 )
@@ -211,7 +373,7 @@ fun LoginScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text("Use Cloud Platform scope", color = SkydiveColors.TextPrimary, style = MaterialTheme.typography.bodySmall)
-                        Text("Enable only for Vertex / Gemini Enterprise projects", color = SkydiveColors.TextSecondary, style = MaterialTheme.typography.labelSmall)
+                        Text("Enable only for Vertex / Gemini Enterprise", color = SkydiveColors.TextSecondary, style = MaterialTheme.typography.labelSmall)
                     }
                     Switch(
                         checked = settings.googleIncludeCloudScope,
@@ -220,7 +382,7 @@ fun LoginScreen(
                 }
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.8-flash").forEach { m ->
+                    listOf("gemini-helium", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon").forEach { m ->
                         val selected = settings.antigravityUnderlyingModel == m
                         FilterChip(
                             selected = selected,
@@ -259,7 +421,7 @@ fun LoginScreen(
             }
         }
 
-        // Method 2 (New Login Method): Antigravity CLI Companion Bridge (Pairing Token)
+        // Antigravity CLI Companion Bridge
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = SkydiveColors.Surface),
@@ -274,7 +436,7 @@ fun LoginScreen(
                     Icon(Icons.Rounded.Terminal, null, tint = SkydiveColors.Cyan)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Method 2 • Antigravity CLI Bridge (Pairing Token)",
+                        text = "Antigravity CLI Bridge (Pairing Token)",
                         color = SkydiveColors.Cyan,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
@@ -282,7 +444,7 @@ fun LoginScreen(
                 }
 
                 Text(
-                    text = "Pairs your phone to the unmodified official `agy` CLI running on your computer via companion-bridge/skydive_agy_bridge.py. `agy` handles its own Google login safely.",
+                    text = "Pairs your phone to the unmodified `agy` CLI running via companion-bridge/skydive_agy_bridge.py.",
                     color = SkydiveColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -329,81 +491,6 @@ fun LoginScreen(
             }
         }
 
-        // Method 3: Quick API Key Login (Gemini / Antigravity Cloud / OpenAI)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = SkydiveColors.Surface),
-            border = BorderStroke(1.dp, SkydiveColors.Border),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Key, null, tint = SkydiveColors.Indigo)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Method 3 • Gemini / AI Studio API Key",
-                        color = SkydiveColors.Indigo,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                OutlinedTextField(
-                    value = settings.geminiApiKey,
-                    onValueChange = { v ->
-                        onUpdateSettings {
-                            it.copy(
-                                geminiApiKey = v.trim(),
-                                googleAuthMode = GoogleAuthMode.API_KEY
-                            )
-                        }
-                    },
-                    label = { Text("Gemini API Key (Google AI Studio)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showApiKey = !showApiKey }) {
-                            Icon(if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null)
-                        }
-                    }
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            onUpdateSettings {
-                                it.copy(
-                                    provider = LlmProvider.ANTIGRAVITY_CLOUD,
-                                    googleAuthMode = GoogleAuthMode.API_KEY,
-                                    onboardingCompleted = true
-                                )
-                            }
-                            onContinueToCockpit()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Use Antigravity")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            onUpdateSettings {
-                                it.copy(
-                                    provider = LlmProvider.GEMINI,
-                                    googleAuthMode = GoogleAuthMode.API_KEY,
-                                    onboardingCompleted = true
-                                )
-                            }
-                            onContinueToCockpit()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Use Gemini")
-                    }
-                }
-            }
-        }
-
         // Section 6 transparency note
         Row(
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -417,33 +504,20 @@ fun LoginScreen(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "To protect your Google account under Antigravity Terms Section 6, Skydive never extracts internal Antigravity OAuth tokens. Use your own OAuth Client ID, a Gemini API key, or the unmodified local `agy` companion bridge.",
+                text = "Section 6 safe: Skydive never extracts internal Antigravity OAuth tokens. Use a 1-tap free preset, your own OAuth Client ID, or the unmodified local `agy` companion bridge.",
                 color = SkydiveColors.TextSecondary,
                 style = MaterialTheme.typography.labelSmall
             )
         }
 
-        Button(
+        TextButton(
             onClick = {
                 onUpdateSettings { it.copy(onboardingCompleted = true) }
                 onContinueToCockpit()
             },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = SkydiveColors.SurfaceVariant)
-        ) {
-            Text(
-                text = if (settings.isConfigured) "Continue to Cockpit (${settings.provider.displayName})" else "Skip for Now",
-                color = SkydiveColors.TextPrimary,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-
-        TextButton(
-            onClick = onContinueToCockpit,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         ) {
-            Text("Manage OpenAI / Custom Endpoints in Settings", color = SkydiveColors.Primary)
+            Text("Skip / Go to Cockpit", color = SkydiveColors.Primary)
         }
     }
 }

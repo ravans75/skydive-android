@@ -69,7 +69,7 @@ data class ScreenState(
 
 enum class ScrollDirection { UP, DOWN, LEFT, RIGHT }
 
-enum class SystemKey { ENTER, BACKSPACE, DELETE }
+enum class SystemKey { ENTER, BACKSPACE, DELETE, TAB }
 
 enum class DeviceGlobalAction {
     BACK,
@@ -81,6 +81,14 @@ enum class DeviceGlobalAction {
     POWER_DIALOG
 }
 
+/**
+ * Full Skydive action vocabulary adapted for Android:
+ * - Pointer: tap, double_tap, long_press, drag, swipe, scroll
+ * - Input: type, paste, press_key
+ * - Navigation: launch, open_url, global
+ * - Pace & Vision: wait, screenshot
+ * - Collaboration: point, arrow, confirm, ask, done, hangup
+ */
 sealed class AgentAction {
     abstract val verb: String
     abstract fun describe(): String
@@ -114,6 +122,17 @@ sealed class AgentAction {
         override fun describe(): String = if (label.isNotBlank()) "Long-press \"$label\" ($x,$y)" else "Long-press ($x,$y)"
     }
 
+    data class Drag(
+        val x1: Int,
+        val y1: Int,
+        val x2: Int,
+        val y2: Int,
+        val durationMs: Long = 750L
+    ) : AgentAction() {
+        override val verb = "drag"
+        override fun describe(): String = "Drag ($x1,$y1) -> ($x2,$y2)"
+    }
+
     data class Swipe(
         val x1: Int,
         val y1: Int,
@@ -143,6 +162,14 @@ sealed class AgentAction {
         override fun describe(): String = "Type \"${text.take(40)}\"" + if (submit) " + enter" else ""
     }
 
+    data class PasteText(
+        val text: String,
+        val nodeIndex: Int? = null
+    ) : AgentAction() {
+        override val verb = "paste"
+        override fun describe(): String = "Paste \"${text.take(40)}\""
+    }
+
     data class PressKey(val key: SystemKey) : AgentAction() {
         override val verb = "press_key"
         override fun describe(): String = "Press ${key.name}"
@@ -151,6 +178,11 @@ sealed class AgentAction {
     data class LaunchApp(val appName: String) : AgentAction() {
         override val verb = "launch"
         override fun describe(): String = "Open $appName"
+    }
+
+    data class OpenUrl(val url: String) : AgentAction() {
+        override val verb = "open_url"
+        override fun describe(): String = "Open URL $url"
     }
 
     data class Global(val globalAction: DeviceGlobalAction) : AgentAction() {
@@ -169,6 +201,31 @@ sealed class AgentAction {
         override fun describe(): String = "Guide: ${label.ifBlank { "highlight" }} ($x,$y)"
     }
 
+    data class ArrowGuide(
+        val x1: Int,
+        val y1: Int,
+        val x2: Int,
+        val y2: Int,
+        val label: String = "",
+        val explanation: String = ""
+    ) : AgentAction() {
+        override val verb = "arrow"
+        override fun describe(): String = "Guide arrow: ${label.ifBlank { "swipe here" }}"
+    }
+
+    data class ConfirmPause(
+        val message: String,
+        val durationMs: Long = 8000L
+    ) : AgentAction() {
+        override val verb = "confirm"
+        override fun describe(): String = "Review: $message"
+    }
+
+    data class Screenshot(val reason: String = "Refresh view") : AgentAction() {
+        override val verb = "screenshot"
+        override fun describe(): String = "Refresh live frame"
+    }
+
     data class Wait(val durationMs: Long = 1000L) : AgentAction() {
         override val verb = "wait"
         override fun describe(): String = "Wait ${durationMs}ms"
@@ -182,6 +239,11 @@ sealed class AgentAction {
     data class Done(val summary: String) : AgentAction() {
         override val verb = "done"
         override fun describe(): String = "Done: $summary"
+    }
+
+    data class Hangup(val summary: String = "Session ended.") : AgentAction() {
+        override val verb = "hangup"
+        override fun describe(): String = "Hang up: $summary"
     }
 }
 
@@ -197,7 +259,7 @@ data class ActionPlan(
 enum class AgentLifecycleState(val label: String) {
     IDLE("Ready"),
     LISTENING("Listening"),
-    OBSERVING("Seeing"),
+    OBSERVING("Watching"),
     THINKING("Thinking"),
     CONFIRMING("Needs OK"),
     ACTING("Acting"),

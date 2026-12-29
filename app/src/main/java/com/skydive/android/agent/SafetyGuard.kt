@@ -64,11 +64,23 @@ object SafetyGuard {
 
         // Read-only / control / guide actions never need blocking or confirmation
         if (action is AgentAction.Done ||
+            action is AgentAction.Hangup ||
             action is AgentAction.AskUser ||
             action is AgentAction.Wait ||
-            action is AgentAction.PointGuide
+            action is AgentAction.Screenshot ||
+            action is AgentAction.PointGuide ||
+            action is AgentAction.ArrowGuide
         ) {
             return SafetyVerdict(SafetyVerdictType.ALLOW)
+        }
+
+        // Explicit timed review pause requested by model (`confirm`)
+        if (action is AgentAction.ConfirmPause) {
+            return SafetyVerdict(
+                type = SafetyVerdictType.REQUIRE_CONFIRMATION,
+                category = "Review Pause",
+                reason = action.message
+            )
         }
 
         // Check blocked sensitive apps (e.g., password managers, wallets)
@@ -80,20 +92,25 @@ object SafetyGuard {
             )
         }
 
-        // Hard-block typing into password fields unless user takes over manually
-        if (action is AgentAction.TypeText) {
-            val targetNode = action.nodeIndex?.let { idx -> screen.nodes.firstOrNull { it.index == idx } }
+        // Hard-block typing or pasting into password fields
+        if (action is AgentAction.TypeText || action is AgentAction.PasteText) {
+            val idx = when (action) {
+                is AgentAction.TypeText -> action.nodeIndex
+                is AgentAction.PasteText -> action.nodeIndex
+                else -> null
+            }
+            val targetNode = idx?.let { i -> screen.nodes.firstOrNull { it.index == i } }
                 ?: screen.nodes.firstOrNull { it.isFocused && it.isEditable }
             if (targetNode?.isPassword == true || credentialKeywords.containsMatchIn(targetNode?.label.orEmpty())) {
                 return SafetyVerdict(
                     type = SafetyVerdictType.BLOCK,
                     category = "Credentials",
-                    reason = "For security, Skydive never types into password, PIN, or OTP fields automatically. Please enter it yourself."
+                    reason = "For security, Skydive never enters text into password, PIN, or OTP fields automatically. Please enter it yourself."
                 )
             }
         }
 
-        // Always respect explicit lock-screen / power dialog confirmation
+        // Always confirm lock-screen / power dialog outside Minimal mode
         if (action is AgentAction.Global &&
             (action.globalAction == DeviceGlobalAction.LOCK_SCREEN || action.globalAction == DeviceGlobalAction.POWER_DIALOG)
         ) {
@@ -104,6 +121,18 @@ object SafetyGuard {
                     type = SafetyVerdictType.REQUIRE_CONFIRMATION,
                     category = "Device Control",
                     reason = "Confirm before triggering ${action.globalAction.name.lowercase().replace('_', ' ')}."
+                )
+            }
+        }
+
+        // Validate OpenUrl schemes (allow only http/https)
+        if (action is AgentAction.OpenUrl) {
+            val lower = action.url.lowercase()
+            if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+                return SafetyVerdict(
+                    type = SafetyVerdictType.BLOCK,
+                    category = "Unsafe URL",
+                    reason = "Blocked non-HTTP URL scheme: ${action.url.take(60)}"
                 )
             }
         }

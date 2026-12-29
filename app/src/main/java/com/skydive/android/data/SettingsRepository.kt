@@ -36,8 +36,8 @@ class SettingsRepository(context: Context) {
     }
 
     private fun loadSettings(): SkydiveSettings {
-        val providerName = prefs.getString(KEY_PROVIDER, LlmProvider.ANTIGRAVITY_CLOUD.name)
-        val provider = runCatching { LlmProvider.valueOf(providerName ?: "") }.getOrDefault(LlmProvider.ANTIGRAVITY_CLOUD)
+        val providerName = prefs.getString(KEY_PROVIDER, LlmProvider.GEMINI.name)
+        val provider = runCatching { LlmProvider.valueOf(providerName ?: "") }.getOrDefault(LlmProvider.GEMINI)
 
         val googleAuthMode = runCatching {
             GoogleAuthMode.valueOf(prefs.getString(KEY_GOOGLE_AUTH_MODE, GoogleAuthMode.API_KEY.name) ?: "")
@@ -55,13 +55,25 @@ class SettingsRepository(context: Context) {
             SafetyMode.valueOf(prefs.getString(KEY_SAFETY_MODE, SafetyMode.SENSITIVE_ONLY.name) ?: "")
         }.getOrDefault(SafetyMode.SENSITIVE_ONLY)
 
+        val speedProfile = runCatching {
+            SpeedProfile.valueOf(prefs.getString(KEY_SPEED_PROFILE, SpeedProfile.BALANCED.name) ?: "")
+        }.getOrDefault(SpeedProfile.BALANCED)
+
         val blocked = prefs.getStringSet(KEY_BLOCKED_PACKAGES, null)
             ?.filter { it.isNotBlank() }
             ?.toSet()
             ?: SkydiveSettings.DEFAULT_BLOCKED_PACKAGES
 
+        val rawMacros = prefs.getString(KEY_MACROS, null)
+        val macros = if (rawMacros.isNullOrBlank()) {
+            SkydiveSettings.DEFAULT_MACROS
+        } else {
+            rawMacros.lines().map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { SkydiveSettings.DEFAULT_MACROS }
+        }
+
         return SkydiveSettings(
             onboardingCompleted = prefs.getBoolean(KEY_ONBOARDING_DONE, false),
+            activePresetId = prefs.getString(KEY_ACTIVE_PRESET, "gemini_helium") ?: "gemini_helium",
             provider = provider,
             googleAuthMode = googleAuthMode,
             googleOAuthClientId = prefs.getString(KEY_GOOGLE_OAUTH_CLIENT_ID, "") ?: "",
@@ -73,7 +85,7 @@ class SettingsRepository(context: Context) {
             googleTokenExpiresAtMs = prefs.getLong(KEY_GOOGLE_EXPIRES_AT, 0L),
             antigravityAgentId = prefs.getString(KEY_AGY_AGENT_ID, LlmProvider.ANTIGRAVITY_CLOUD.defaultModel)
                 ?: LlmProvider.ANTIGRAVITY_CLOUD.defaultModel,
-            antigravityUnderlyingModel = prefs.getString(KEY_AGY_MODEL, "gemini-4-hydrogen") ?: "gemini-4-hydrogen",
+            antigravityUnderlyingModel = prefs.getString(KEY_AGY_MODEL, "gemini-helium") ?: "gemini-helium",
             bridgeBaseUrl = prefs.getString(KEY_BRIDGE_URL, LlmProvider.ANTIGRAVITY_BRIDGE.defaultBaseUrl)
                 ?: LlmProvider.ANTIGRAVITY_BRIDGE.defaultBaseUrl,
             bridgePairingToken = prefs.getString(KEY_BRIDGE_TOKEN, "") ?: "",
@@ -87,14 +99,18 @@ class SettingsRepository(context: Context) {
             agentMode = agentMode,
             perceptionMode = perceptionMode,
             safetyMode = safetyMode,
+            speedProfile = speedProfile,
+            confirmAutoCancelSec = prefs.getInt(KEY_CONFIRM_AUTO_CANCEL_SEC, 0).coerceIn(0, 60),
             handsFreeContinuous = prefs.getBoolean(KEY_HANDS_FREE, false),
             ttsEnabled = prefs.getBoolean(KEY_TTS_ENABLED, true),
             ttsRate = prefs.getFloat(KEY_TTS_RATE, 1.05f),
             maxStepsPerTask = prefs.getInt(KEY_MAX_STEPS, 15).coerceIn(3, 40),
-            jpegQuality = prefs.getInt(KEY_JPEG_QUALITY, 70).coerceIn(30, 95),
-            maxImageDimension = prefs.getInt(KEY_MAX_IMAGE_DIM, 1080).coerceIn(480, 1920),
+            liveStreamFps = prefs.getInt(KEY_LIVE_STREAM_FPS, 2).coerceIn(1, 5),
+            jpegQuality = prefs.getInt(KEY_JPEG_QUALITY, 68).coerceIn(30, 95),
+            maxImageDimension = prefs.getInt(KEY_MAX_IMAGE_DIM, 720).coerceIn(480, 1280),
             touchTakeoverEnabled = prefs.getBoolean(KEY_TOUCH_TAKEOVER, true),
-            blockedPackages = blocked
+            blockedPackages = blocked,
+            savedMacros = macros
         )
     }
 
@@ -102,6 +118,10 @@ class SettingsRepository(context: Context) {
         val next = transform(_settings.value)
         saveSettings(next)
         _settings.value = next
+    }
+
+    fun applyPreset(preset: BrainPreset) {
+        update { BrainPresets.applyTo(it, preset) }
     }
 
     fun saveGoogleSession(session: GoogleAuthSession, selectAntigravity: Boolean = true) {
@@ -135,6 +155,7 @@ class SettingsRepository(context: Context) {
     private fun saveSettings(s: SkydiveSettings) {
         prefs.edit()
             .putBoolean(KEY_ONBOARDING_DONE, s.onboardingCompleted)
+            .putString(KEY_ACTIVE_PRESET, s.activePresetId)
             .putString(KEY_PROVIDER, s.provider.name)
             .putString(KEY_GOOGLE_AUTH_MODE, s.googleAuthMode.name)
             .putString(KEY_GOOGLE_OAUTH_CLIENT_ID, s.googleOAuthClientId)
@@ -158,14 +179,18 @@ class SettingsRepository(context: Context) {
             .putString(KEY_AGENT_MODE, s.agentMode.name)
             .putString(KEY_PERCEPTION_MODE, s.perceptionMode.name)
             .putString(KEY_SAFETY_MODE, s.safetyMode.name)
+            .putString(KEY_SPEED_PROFILE, s.speedProfile.name)
+            .putInt(KEY_CONFIRM_AUTO_CANCEL_SEC, s.confirmAutoCancelSec)
             .putBoolean(KEY_HANDS_FREE, s.handsFreeContinuous)
             .putBoolean(KEY_TTS_ENABLED, s.ttsEnabled)
             .putFloat(KEY_TTS_RATE, s.ttsRate)
             .putInt(KEY_MAX_STEPS, s.maxStepsPerTask)
+            .putInt(KEY_LIVE_STREAM_FPS, s.liveStreamFps)
             .putInt(KEY_JPEG_QUALITY, s.jpegQuality)
             .putInt(KEY_MAX_IMAGE_DIM, s.maxImageDimension)
             .putBoolean(KEY_TOUCH_TAKEOVER, s.touchTakeoverEnabled)
             .putStringSet(KEY_BLOCKED_PACKAGES, s.blockedPackages)
+            .putString(KEY_MACROS, s.savedMacros.joinToString("\n"))
             .apply()
     }
 
@@ -174,6 +199,7 @@ class SettingsRepository(context: Context) {
         private const val PREFS_NAME = "skydive_secure_prefs"
         private const val PREFS_FALLBACK_NAME = "skydive_prefs"
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
+        private const val KEY_ACTIVE_PRESET = "active_preset"
         private const val KEY_PROVIDER = "provider"
         private const val KEY_GOOGLE_AUTH_MODE = "google_auth_mode"
         private const val KEY_GOOGLE_OAUTH_CLIENT_ID = "google_oauth_client_id"
@@ -197,13 +223,17 @@ class SettingsRepository(context: Context) {
         private const val KEY_AGENT_MODE = "agent_mode"
         private const val KEY_PERCEPTION_MODE = "perception_mode"
         private const val KEY_SAFETY_MODE = "safety_mode"
+        private const val KEY_SPEED_PROFILE = "speed_profile"
+        private const val KEY_CONFIRM_AUTO_CANCEL_SEC = "confirm_auto_cancel_sec"
         private const val KEY_HANDS_FREE = "hands_free"
         private const val KEY_TTS_ENABLED = "tts_enabled"
         private const val KEY_TTS_RATE = "tts_rate"
         private const val KEY_MAX_STEPS = "max_steps"
+        private const val KEY_LIVE_STREAM_FPS = "live_stream_fps"
         private const val KEY_JPEG_QUALITY = "jpeg_quality"
         private const val KEY_MAX_IMAGE_DIM = "max_image_dim"
         private const val KEY_TOUCH_TAKEOVER = "touch_takeover"
         private const val KEY_BLOCKED_PACKAGES = "blocked_packages"
+        private const val KEY_MACROS = "macros"
     }
 }

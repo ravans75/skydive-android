@@ -41,6 +41,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
+import com.skydive.android.accessibility.AccessibilityStateHelper
+import com.skydive.android.accessibility.AccessibilityStatus
 import com.skydive.android.accessibility.SkydiveAccessibilityService
 import com.skydive.android.auth.GoogleOAuthPkce
 import com.skydive.android.data.LlmProvider
@@ -73,12 +75,15 @@ class MainActivity : ComponentActivity() {
                 val settings by app.settingsRepository.settings.collectAsState()
                 val uiState by app.engine.uiState.collectAsState()
                 val logs by app.activityLogRepository.entries.collectAsState()
-                val a11yConnected by SkydiveAccessibilityService.isConnected.collectAsState()
+                val a11yFlowConnected by SkydiveAccessibilityService.isConnected.collectAsState()
                 val projectionActive by app.captureManager.hasMediaProjection.collectAsState()
+                val streamFps by app.captureManager.streamFps.collectAsState()
+                val streamResolution by app.captureManager.streamResolution.collectAsState()
+                val streamError by app.captureManager.streamError.collectAsState()
+                val livePreviewFrame by app.captureManager.livePreviewFrame.collectAsState()
                 val currentAuthMessage by authMessage.collectAsState()
                 val isAuthBusy by authBusy.collectAsState()
 
-                // Dedicated Sign-In & Brain Switcher tab (index 0) shown on first launch
                 var selectedTab by remember {
                     mutableIntStateOf(if (settings.onboardingCompleted && settings.isConfigured) 1 else 0)
                 }
@@ -86,11 +91,19 @@ class MainActivity : ComponentActivity() {
 
                 var micGranted by remember { mutableStateOf(hasPermission(Manifest.permission.RECORD_AUDIO)) }
                 var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
+                var accessibilityStatus by remember { mutableStateOf(AccessibilityStateHelper.checkStatus(this)) }
                 var notificationsGranted by remember {
                     mutableStateOf(
                         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                             hasPermission(Manifest.permission.POST_NOTIFICATIONS)
                     )
+                }
+
+                // Keep Accessibility status live whenever service binds/unbinds OR user returns from Settings
+                val effectiveA11yStatus = if (a11yFlowConnected && SkydiveAccessibilityService.instance != null) {
+                    AccessibilityStatus.CONNECTED
+                } else {
+                    accessibilityStatus
                 }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -99,6 +112,7 @@ class MainActivity : ComponentActivity() {
                         if (event == Lifecycle.Event.ON_RESUME) {
                             micGranted = hasPermission(Manifest.permission.RECORD_AUDIO)
                             overlayGranted = Settings.canDrawOverlays(this@MainActivity)
+                            accessibilityStatus = AccessibilityStateHelper.checkStatus(this@MainActivity)
                             notificationsGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                                 hasPermission(Manifest.permission.POST_NOTIFICATIONS)
                         }
@@ -133,7 +147,18 @@ class MainActivity : ComponentActivity() {
                         } else {
                             startService(svcIntent)
                         }
+                    } else {
+                        app.captureManager.reportError("Screen share permission cancelled.")
                     }
+                }
+
+                val startLiveShare: () -> Unit = {
+                    val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    projectionLauncher.launch(mgr.createScreenCaptureIntent())
+                }
+
+                val stopLiveShare: () -> Unit = {
+                    SkydiveForegroundService.stopProjection(this@MainActivity)
                 }
 
                 Scaffold(
@@ -193,6 +218,10 @@ class MainActivity : ComponentActivity() {
                                 bridgeTestStatus = bridgeTestStatus,
                                 isBusy = isAuthBusy,
                                 onUpdateSettings = { transform -> app.settingsRepository.update(transform) },
+                                onApplyPreset = { preset ->
+                                    app.settingsRepository.applyPreset(preset)
+                                    authMessage.value = "Preset selected: ${preset.name} (${preset.model})"
+                                },
                                 onGoogleSignIn = {
                                     authMessage.value = null
                                     val result = app.googleOAuthManager.startSignIn(
@@ -244,8 +273,13 @@ class MainActivity : ComponentActivity() {
                             1 -> CockpitScreen(
                                 uiState = uiState,
                                 settings = settings,
-                                accessibilityReady = a11yConnected,
+                                accessibilityStatus = effectiveA11yStatus,
                                 overlayPermissionReady = overlayGranted,
+                                isLiveStreaming = projectionActive,
+                                streamFps = streamFps,
+                                streamResolution = streamResolution,
+                                streamError = streamError,
+                                livePreviewFrame = livePreviewFrame,
                                 onMicClick = {
                                     if (!micGranted) {
                                         micLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -261,9 +295,19 @@ class MainActivity : ComponentActivity() {
                                         SkydiveForegroundService.startOverlay(this@MainActivity)
                                     }
                                 },
+                                onStartLiveShare = startLiveShare,
+                                onStopLiveShare = stopLiveShare,
                                 onModeSelect = { mode ->
                                     app.settingsRepository.update { it.copy(agentMode = mode) }
-                                    app.engine.overlay.updateStatus(uiState.state, uiState.statusText, mode)
+                                    app.engine.overlay.updateStatus(
+                                        state = uiState.state,
+                                        subtitle = uiState.statusText,
+                                        mode = mode,
+                                        isLiveStreaming = projectionActive
+                                    )
+                                },
+                                onCycleSpeed = { nextSpeed ->
+                                    app.settingsRepository.update { it.copy(speedProfile = nextSpeed) }
                                 },
                                 onSubmitTextGoal = { app.engine.submitTextGoal(it) },
                                 onConfirmDecision = { approved ->
@@ -274,13 +318,25 @@ class MainActivity : ComponentActivity() {
                             )
                             2 -> PermissionsScreen(
                                 micGranted = micGranted,
-                                accessibilityConnected = a11yConnected,
+                                accessibilityStatus = effectiveA11yStatus,
                                 overlayGranted = overlayGranted,
                                 projectionActive = projectionActive,
+                                streamFps = streamFps,
+                                streamResolution = streamResolution,
+                                streamError = streamError,
                                 notificationsGranted = notificationsGranted,
+                                brainConfigured = settings.isConfigured,
+                                brainLabel = "${settings.provider.displayName} • ${settings.activeModel}",
                                 onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                                 onOpenAccessibility = {
                                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                },
+                                onOpenAppInfo = {
+                                    val intent = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:$packageName")
+                                    )
+                                    startActivity(intent)
                                 },
                                 onOpenOverlay = {
                                     val intent = Intent(
@@ -289,13 +345,20 @@ class MainActivity : ComponentActivity() {
                                     )
                                     startActivity(intent)
                                 },
-                                onRequestProjection = {
-                                    val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                                    projectionLauncher.launch(mgr.createScreenCaptureIntent())
-                                },
+                                onRequestProjection = startLiveShare,
+                                onStopProjection = stopLiveShare,
                                 onRequestNotifications = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                onTestTts = {
+                                    coroutineScope.launch {
+                                        app.engine.voiceOutput.speakAndAwait(
+                                            "Skydive voice output is working properly.",
+                                            settings.ttsRate,
+                                            true
+                                        )
                                     }
                                 }
                             )
@@ -305,7 +368,11 @@ class MainActivity : ComponentActivity() {
                             )
                             4 -> SettingsScreen(
                                 settings = settings,
-                                onUpdate = { transform -> app.settingsRepository.update(transform) },
+                                onUpdate = { transform ->
+                                    app.settingsRepository.update(transform)
+                                    val latest = app.settingsRepository.settings.value
+                                    app.captureManager.configure(latest.liveStreamFps, latest.maxImageDimension)
+                                },
                                 onOpenLogin = { selectedTab = 0 }
                             )
                         }

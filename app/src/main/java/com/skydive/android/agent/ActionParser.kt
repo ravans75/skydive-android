@@ -67,7 +67,14 @@ object ActionParser {
                     label = obj.optString("label", "").ifBlank { node?.label.orEmpty() }
                 )
             }
-            "swipe", "drag" -> AgentAction.Swipe(
+            "drag" -> AgentAction.Drag(
+                x1 = obj.optInt("x1", maxW / 2).coerceIn(0, maxW),
+                y1 = obj.optInt("y1", (maxH * 0.7).toInt()).coerceIn(0, maxH),
+                x2 = obj.optInt("x2", maxW / 2).coerceIn(0, maxW),
+                y2 = obj.optInt("y2", (maxH * 0.3).toInt()).coerceIn(0, maxH),
+                durationMs = obj.optLong("durationMs", 750L).coerceIn(300L, 2500L)
+            )
+            "swipe" -> AgentAction.Swipe(
                 x1 = obj.optInt("x1", maxW / 2).coerceIn(0, maxW),
                 y1 = obj.optInt("y1", (maxH * 0.7).toInt()).coerceIn(0, maxH),
                 x2 = obj.optInt("x2", maxW / 2).coerceIn(0, maxW),
@@ -89,20 +96,30 @@ object ActionParser {
                     submit = obj.optBoolean("submit", false)
                 )
             }
+            "paste" -> {
+                val nodeIdx = if (obj.has("nodeIndex") && !obj.isNull("nodeIndex")) obj.optInt("nodeIndex") else null
+                AgentAction.PasteText(
+                    text = obj.optString("text", ""),
+                    nodeIndex = nodeIdx
+                )
+            }
             "press_key", "key" -> {
                 val keyStr = obj.optString("key", "ENTER").trim().uppercase()
                 val key = runCatching { SystemKey.valueOf(keyStr) }.getOrDefault(SystemKey.ENTER)
                 AgentAction.PressKey(key)
             }
-            "launch", "open", "open_app" -> AgentAction.LaunchApp(
+            "launch", "open", "open_app", "spotlight" -> AgentAction.LaunchApp(
                 appName = obj.optString("appName", obj.optString("app", "")).trim()
+            )
+            "open_url", "url" -> AgentAction.OpenUrl(
+                url = obj.optString("url", "").trim()
             )
             "global", "system" -> {
                 val gStr = obj.optString("globalAction", obj.optString("name", "BACK")).trim().uppercase()
                 val g = runCatching { DeviceGlobalAction.valueOf(gStr) }.getOrDefault(DeviceGlobalAction.BACK)
                 AgentAction.Global(g)
             }
-            "point", "guide", "highlight" -> {
+            "point", "guide", "highlight", "canvas" -> {
                 val nodeIdx = if (obj.has("nodeIndex") && !obj.isNull("nodeIndex")) obj.optInt("nodeIndex") else null
                 val node = nodeIdx?.let { idx -> screen.nodes.firstOrNull { it.index == idx } }
                 val rawX = node?.bounds?.centerX ?: obj.optInt("x", maxW / 2)
@@ -115,12 +132,30 @@ object ActionParser {
                     explanation = obj.optString("explanation", "")
                 )
             }
+            "arrow" -> AgentAction.ArrowGuide(
+                x1 = obj.optInt("x1", maxW / 2).coerceIn(0, maxW),
+                y1 = obj.optInt("y1", (maxH * 0.7).toInt()).coerceIn(0, maxH),
+                x2 = obj.optInt("x2", maxW / 2).coerceIn(0, maxW),
+                y2 = obj.optInt("y2", (maxH * 0.35).toInt()).coerceIn(0, maxH),
+                label = obj.optString("label", ""),
+                explanation = obj.optString("explanation", "")
+            )
+            "confirm" -> AgentAction.ConfirmPause(
+                message = obj.optString("message", obj.optString("reason", "Please review before continuing.")),
+                durationMs = obj.optLong("durationMs", 8000L).coerceIn(2000L, 60000L)
+            )
+            "screenshot", "observe" -> AgentAction.Screenshot(
+                reason = obj.optString("reason", "Refresh live view")
+            )
             "wait" -> AgentAction.Wait(obj.optLong("durationMs", 1000L).coerceIn(150L, 5000L))
             "ask", "ask_user" -> AgentAction.AskUser(
                 question = obj.optString("question", "How would you like to proceed?")
             )
             "done", "finish" -> AgentAction.Done(
                 summary = obj.optString("summary", "Task completed.")
+            )
+            "hangup", "exit" -> AgentAction.Hangup(
+                summary = obj.optString("summary", "Voice session ended.")
             )
             else -> throw IllegalArgumentException("Unsupported action type: '$type'")
         }

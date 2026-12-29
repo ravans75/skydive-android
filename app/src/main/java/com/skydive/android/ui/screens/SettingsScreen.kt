@@ -234,8 +234,8 @@ fun SettingsScreen(
             }
         }
 
-        // Perception Card
-        SectionCard(title = "Screen Perception") {
+        // Perception & Live Video Card
+        SectionCard(title = "Live Video Stream & Speed") {
             PerceptionMode.entries.forEach { mode ->
                 Row(
                     modifier = Modifier
@@ -254,6 +254,48 @@ fun SettingsScreen(
                         text = if (settings.perceptionMode == mode) "Selected" else "",
                         color = SkydiveColors.Primary,
                         style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Live video frame rate: ${settings.liveStreamFps} FPS",
+                color = SkydiveColors.TextSecondary,
+                style = MaterialTheme.typography.bodySmall
+            )
+            Slider(
+                value = settings.liveStreamFps.toFloat(),
+                onValueChange = { v -> onUpdate { it.copy(liveStreamFps = v.roundToInt()) } },
+                valueRange = 1f..5f,
+                steps = 3
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(540, 720, 1080).forEach { dim ->
+                    val sel = settings.maxImageDimension == dim
+                    FilterChip(
+                        selected = sel,
+                        onClick = { onUpdate { it.copy(maxImageDimension = dim) } },
+                        label = { Text("${dim}p") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SkydiveColors.Cyan.copy(alpha = 0.22f),
+                            selectedLabelColor = SkydiveColors.Cyan
+                        )
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Speed Profile", color = SkydiveColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.skydive.android.data.SpeedProfile.entries.forEach { sp ->
+                    val sel = settings.speedProfile == sp
+                    FilterChip(
+                        selected = sel,
+                        onClick = { onUpdate { it.copy(speedProfile = sp) } },
+                        label = { Text(sp.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SkydiveColors.Primary.copy(alpha = 0.22f),
+                            selectedLabelColor = SkydiveColors.Primary
+                        )
                     )
                 }
             }
@@ -294,9 +336,26 @@ fun SettingsScreen(
             }
 
             Spacer(Modifier.height(8.dp))
+            Text("Review Pause Auto-Cancel Timer", color = SkydiveColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0 to "Manual OK", 5 to "5s", 10 to "10s", 15 to "15s").forEach { (sec, label) ->
+                    val sel = settings.confirmAutoCancelSec == sec
+                    FilterChip(
+                        selected = sel,
+                        onClick = { onUpdate { it.copy(confirmAutoCancelSec = sec) } },
+                        label = { Text(label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SkydiveColors.Warning.copy(alpha = 0.22f),
+                            selectedLabelColor = SkydiveColors.Warning
+                        )
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
             ToggleRow(
                 label = "Touch to Take Over",
-                subtitle = "Pauses Skydive immediately when you tap the screen",
+                subtitle = "Pauses Skydive immediately when you tap or scroll the screen",
                 checked = settings.touchTakeoverEnabled,
                 onCheckedChange = { c -> onUpdate { it.copy(touchTakeoverEnabled = c) } }
             )
@@ -312,6 +371,21 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 3,
                 maxLines = 5
+            )
+        }
+
+        // Saved Voice Macros Card
+        SectionCard(title = "Saved Quick Macros") {
+            OutlinedTextField(
+                value = settings.savedMacros.joinToString("\n"),
+                onValueChange = { raw ->
+                    val items = raw.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                    onUpdate { it.copy(savedMacros = items) }
+                },
+                label = { Text("Macros shown in Cockpit (1 per line)") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3,
+                maxLines = 6
             )
         }
 

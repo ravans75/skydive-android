@@ -1,6 +1,8 @@
 package com.skydive.android.agent
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import com.skydive.android.accessibility.AppLauncher
 import com.skydive.android.accessibility.SkydiveAccessibilityService
 import com.skydive.android.auth.GoogleOAuthManager
@@ -36,7 +38,8 @@ data class AgentUiSnapshot(
     val audioLevel: Float = 0f,
     val overlayVisible: Boolean = false,
     val pendingConfirmTitle: String? = null,
-    val pendingConfirmReason: String? = null
+    val pendingConfirmReason: String? = null,
+    val confirmRemainingSec: Int? = null
 )
 
 /**
@@ -382,7 +385,10 @@ class SkydiveAgentEngine(
                 // In GUIDE mode, never let the model dispatch mutating gestures
                 if (currentSettings.agentMode == AgentMode.GUIDE &&
                     plan.action !is AgentAction.PointGuide &&
+                    plan.action !is AgentAction.ArrowGuide &&
+                    plan.action !is AgentAction.Screenshot &&
                     plan.action !is AgentAction.Done &&
+                    plan.action !is AgentAction.Hangup &&
                     plan.action !is AgentAction.AskUser &&
                     plan.action !is AgentAction.Wait
                 ) {
@@ -398,7 +404,7 @@ class SkydiveAgentEngine(
                             latencyMs = latency
                         )
                     )
-                    history += "Skipped mutating action in Guide mode; use 'point' instead."
+                    history += "Skipped mutating action in Guide mode; use 'point' or 'arrow' instead."
                     continue
                 }
 
@@ -432,9 +438,17 @@ class SkydiveAgentEngine(
                 if (verdict.needsConfirmation) {
                     val deferred = CompletableDeferred<Boolean>()
                     pendingConfirmation = deferred
+                    val timeoutSec = when {
+                        plan.action is AgentAction.ConfirmPause ->
+                            ((plan.action as AgentAction.ConfirmPause).durationMs / 1000L).toInt().coerceIn(3, 60)
+                        currentSettings.confirmAutoCancelSec > 0 -> currentSettings.confirmAutoCancelSec
+                        else -> 0
+                    }
+
                     _uiState.value = _uiState.value.copy(
                         pendingConfirmTitle = verdict.category,
-                        pendingConfirmReason = "${plan.action.describe()}\n${verdict.reason}"
+                        pendingConfirmReason = "${plan.action.describe()}\n${verdict.reason}",
+                        confirmRemainingSec = if (timeoutSec > 0) timeoutSec else null
                     )
                     setState(AgentLifecycleState.CONFIRMING, "Confirm: ${verdict.category}")
                     overlay.showConfirmCard(verdict.category, verdict.reason, plan.action.describe())
@@ -444,16 +458,36 @@ class SkydiveAgentEngine(
                         currentSettings.ttsEnabled
                     )
 
+                    // Optional timed countdown that safely auto-cancels when it expires
+                    val timerJob = if (timeoutSec > 0) {
+                        scope.launch {
+                            for (sec in timeoutSec downTo 1) {
+                                if (deferred.isCompleted) return@launch
+                                _uiState.value = _uiState.value.copy(confirmRemainingSec = sec)
+                                delay(1000L)
+                            }
+                            if (!deferred.isCompleted) {
+                                resolvePendingConfirmation(false, via = "review timer expired")
+                            }
+                        }
+                    } else null
+
                     val approved = deferred.await()
+                    timerJob?.cancel()
+                    _uiState.value = _uiState.value.copy(confirmRemainingSec = null)
                     if (!approved) {
                         setState(AgentLifecycleState.IDLE, "Cancelled sensitive action")
                         return@launch
+                    }
+                    if (plan.action is AgentAction.ConfirmPause) {
+                        history += "User approved review pause: ${(plan.action as AgentAction.ConfirmPause).message}"
+                        continue
                     }
                 }
 
                 // Execute action with visual overlay cue
                 setState(AgentLifecycleState.ACTING, plan.action.describe())
-                val executedOk = executeAction(service, plan.action)
+                val executedOk = executeAction(service, plan.action, currentSettings.speedProfile.postLaunchDelayMs)
 
                 logRepo.add(
                     ActivityLogEntry(
@@ -479,6 +513,11 @@ class SkydiveAgentEngine(
                 }
 
                 when (val act = plan.action) {
+                    is AgentAction.Hangup -> {
+                        overlay.clearPointerCues()
+                        setState(AgentLifecycleState.IDLE, act.summary)
+                        return@launch
+                    }
                     is AgentAction.Done -> {
                         setState(AgentLifecycleState.IDLE, act.summary)
                         if (currentSettings.handsFreeContinuous) {
@@ -494,12 +533,12 @@ class SkydiveAgentEngine(
                         voiceInput.startListening()
                         return@launch
                     }
-                    is AgentAction.PointGuide -> {
-                        // In Guide mode, pause briefly so user sees the highlight
+                    is AgentAction.PointGuide, is AgentAction.ArrowGuide -> {
                         delay(1800L)
                     }
+                    is AgentAction.Screenshot -> delay(250L)
                     is AgentAction.Wait -> delay(act.durationMs)
-                    else -> delay(650L)
+                    else -> delay(currentSettings.speedProfile.stepDelayMs)
                 }
             }
 
@@ -511,7 +550,8 @@ class SkydiveAgentEngine(
 
     private suspend fun executeAction(
         service: SkydiveAccessibilityService,
-        action: AgentAction
+        action: AgentAction,
+        postLaunchDelayMs: Long
     ): Boolean {
         return when (action) {
             is AgentAction.Tap -> {
@@ -525,6 +565,10 @@ class SkydiveAgentEngine(
             is AgentAction.LongPress -> {
                 overlay.showTapCue(action.x, action.y, action.label)
                 service.performTap(action.x, action.y, action.durationMs)
+            }
+            is AgentAction.Drag -> {
+                overlay.showSwipeCue(action.x1, action.y1, action.x2, action.y2)
+                service.performDrag(action.x1, action.y1, action.x2, action.y2, action.durationMs)
             }
             is AgentAction.Swipe -> {
                 overlay.showSwipeCue(action.x1, action.y1, action.x2, action.y2)
@@ -542,18 +586,38 @@ class SkydiveAgentEngine(
                 service.performScroll(action.direction, action.amount)
             }
             is AgentAction.TypeText -> service.performTypeText(action.text, action.nodeIndex, action.clearFirst, action.submit)
+            is AgentAction.PasteText -> service.performPaste(action.text, action.nodeIndex)
             is AgentAction.PressKey -> service.performSystemKey(action.key)
             is AgentAction.LaunchApp -> {
                 val (ok, _) = AppLauncher.launchByName(context, action.appName)
-                if (ok) delay(900L)
+                if (ok) delay(postLaunchDelayMs)
                 ok
+            }
+            is AgentAction.OpenUrl -> {
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(action.url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    delay(postLaunchDelayMs)
+                    true
+                }.getOrDefault(false)
             }
             is AgentAction.Global -> service.performDeviceGlobalAction(action.globalAction)
             is AgentAction.PointGuide -> {
                 overlay.showGuideCue(action.x, action.y, action.radius, action.label, action.explanation)
                 true
             }
-            is AgentAction.Wait, is AgentAction.AskUser, is AgentAction.Done -> true
+            is AgentAction.ArrowGuide -> {
+                overlay.showGuideArrowCue(action.x1, action.y1, action.x2, action.y2, action.label, action.explanation)
+                true
+            }
+            is AgentAction.ConfirmPause,
+            is AgentAction.Screenshot,
+            is AgentAction.Wait,
+            is AgentAction.AskUser,
+            is AgentAction.Done,
+            is AgentAction.Hangup -> true
         }
     }
 
@@ -564,6 +628,11 @@ class SkydiveAgentEngine(
 
     private fun syncOverlay() {
         val snap = _uiState.value
-        overlay.updateStatus(snap.state, snap.statusText, settingsRepo.settings.value.agentMode)
+        overlay.updateStatus(
+            state = snap.state,
+            subtitle = snap.statusText,
+            mode = settingsRepo.settings.value.agentMode,
+            isLiveStreaming = captureManager.hasMediaProjection.value
+        )
     }
 }

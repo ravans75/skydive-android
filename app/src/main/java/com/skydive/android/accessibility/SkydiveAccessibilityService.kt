@@ -40,10 +40,14 @@ class SkydiveAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastUserEventTime = 0L
 
+    @Volatile
+    private var lastScreenshotAttemptMs = 0L
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         _instance = this
         _isConnected.value = true
+        _lastError.value = null
         Log.i(TAG, "SkydiveAccessibilityService connected")
     }
 
@@ -54,8 +58,10 @@ class SkydiveAccessibilityService : AccessibilityService() {
             _currentPackage.value = pkg
         }
 
-        // Detect human touch takeover if the user clicks/scrolls in another app while agent isn't dispatching
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+        // Detect human touch takeover (tap OR scroll) outside our app while agent isn't dispatching
+        val isHumanInput = event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+            event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED
+        if (isHumanInput &&
             pkg.isNotBlank() &&
             pkg != packageName &&
             !isDispatchingGesture.get()
@@ -96,7 +102,7 @@ class SkydiveAccessibilityService : AccessibilityService() {
 
     fun captureUiSnapshot(screenshotBase64: String? = null): ScreenState {
         val (w, h) = getScreenMetrics()
-        val root = rootInActiveWindow
+        val root = runCatching { rootInActiveWindow }.getOrNull()
         val pkg = root?.packageName?.toString().orEmpty().ifBlank { _currentPackage.value }
         val appName = AppLauncher.getAppLabel(this, pkg)
         val (nodes, refs) = UiTreeExtractor.extract(root, w, h)
@@ -113,8 +119,16 @@ class SkydiveAccessibilityService : AccessibilityService() {
 
     suspend fun takeScreenBitmap(): Bitmap? = withContext(Dispatchers.Main) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            _lastError.value = "Use Live Video Screen Share on Android 8–10."
             return@withContext null
         }
+        val now = System.currentTimeMillis()
+        if (now - lastScreenshotAttemptMs < 1150L) {
+            // Respect Android 11+ screenshot rate limit cleanly
+            return@withContext null
+        }
+        lastScreenshotAttemptMs = now
+
         suspendCancellableCoroutine { cont ->
             try {
                 takeScreenshot(
@@ -122,6 +136,7 @@ class SkydiveAccessibilityService : AccessibilityService() {
                     screenshotExecutor,
                     object : TakeScreenshotCallback {
                         override fun onSuccess(result: ScreenshotResult) {
+                            _lastError.value = null
                             val bmp = runCatching {
                                 val buffer = result.hardwareBuffer
                                 val wrapped = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
@@ -134,12 +149,20 @@ class SkydiveAccessibilityService : AccessibilityService() {
                         }
 
                         override fun onFailure(errorCode: Int) {
-                            Log.w(TAG, "takeScreenshot failed with errorCode=$errorCode")
+                            val msg = when (errorCode) {
+                                ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "Screenshot rate-limited — enable Live Video Share"
+                                ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "Protected/secure window blocked capture"
+                                ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS -> "Accessibility permission missing"
+                                else -> "Screenshot failed (code $errorCode) — use Live Video Share"
+                            }
+                            _lastError.value = msg
+                            Log.w(TAG, msg)
                             if (cont.isActive) cont.resume(null)
                         }
                     }
                 )
             } catch (t: Throwable) {
+                _lastError.value = "Capture error: ${t.message}"
                 Log.w(TAG, "takeScreenshot exception", t)
                 if (cont.isActive) cont.resume(null)
             }
@@ -169,6 +192,10 @@ class SkydiveAccessibilityService : AccessibilityService() {
         return dispatch(GestureDescription.Builder().addStroke(stroke).build())
     }
 
+    suspend fun performDrag(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = 700L): Boolean {
+        return performSwipe(x1, y1, x2, y2, durationMs.coerceIn(300L, 2500L))
+    }
+
     suspend fun performScroll(direction: ScrollDirection, amount: Float): Boolean {
         val (w, h) = getScreenMetrics()
         val frac = amount.coerceIn(0.2f, 0.85f)
@@ -181,9 +208,32 @@ class SkydiveAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun performPaste(text: String, nodeIndex: Int?): Boolean {
+        val (w, h) = getScreenMetrics()
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
+        val (_, refs) = UiTreeExtractor.extract(root, w, h)
+        val targetNode: AccessibilityNodeInfo? =
+            (nodeIndex?.let { refs[it] })
+                ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: refs.values.firstOrNull { it.isEditable && it.isFocused }
+                ?: refs.values.firstOrNull { it.isEditable }
+
+        if (targetNode == null || targetNode.isPassword) {
+            UiTreeExtractor.recycleAll(refs, root)
+            return false
+        }
+
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Skydive", text))
+        targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val ok = targetNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        UiTreeExtractor.recycleAll(refs, root)
+        return ok
+    }
+
     fun performTypeText(text: String, nodeIndex: Int?, clearFirst: Boolean, submit: Boolean): Boolean {
         val (w, h) = getScreenMetrics()
-        val root = rootInActiveWindow ?: return false
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
         val (_, refs) = UiTreeExtractor.extract(root, w, h)
 
         val targetNode: AccessibilityNodeInfo? =
@@ -213,7 +263,6 @@ class SkydiveAccessibilityService : AccessibilityService() {
         var success = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
 
         if (!success) {
-            // Clipboard paste fallback for WebViews / custom editors
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("Skydive", text))
             success = targetNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
@@ -228,7 +277,7 @@ class SkydiveAccessibilityService : AccessibilityService() {
     }
 
     fun performSystemKey(key: SystemKey): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
         val ok = when (key) {
             SystemKey.ENTER -> {
@@ -238,6 +287,7 @@ class SkydiveAccessibilityService : AccessibilityService() {
                     false
                 }
             }
+            SystemKey.TAB -> focused.performAction(AccessibilityNodeInfo.ACTION_NEXT_HTML_ELEMENT)
             SystemKey.BACKSPACE -> {
                 val txt = focused.text?.toString().orEmpty()
                 if (txt.isEmpty()) true
@@ -310,5 +360,8 @@ class SkydiveAccessibilityService : AccessibilityService() {
 
         private val _userInteractionEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
         val userInteractionEvents: SharedFlow<String> = _userInteractionEvents.asSharedFlow()
+
+        private val _lastError = MutableStateFlow<String?>(null)
+        val lastError: StateFlow<String?> = _lastError.asStateFlow()
     }
 }

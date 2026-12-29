@@ -91,7 +91,14 @@ class SkydivePointerView(context: Context) : View(context) {
 
     sealed class VisualCue {
         data class TapRipple(val x: Float, val y: Float, val label: String) : VisualCue()
-        data class SwipeArrow(val x1: Float, val y1: Float, val x2: Float, val y2: Float) : VisualCue()
+        data class SwipeArrow(
+            val x1: Float,
+            val y1: Float,
+            val x2: Float,
+            val y2: Float,
+            val label: String = "",
+            val explanation: String = ""
+        ) : VisualCue()
         data class GuideHighlight(
             val x: Float,
             val y: Float,
@@ -128,6 +135,13 @@ class SkydivePointerView(context: Context) : View(context) {
 
     fun showSwipe(x1: Int, y1: Int, x2: Int, y2: Int) {
         showCue(VisualCue.SwipeArrow(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat()), 850L)
+    }
+
+    fun showGuideArrow(x1: Int, y1: Int, x2: Int, y2: Int, label: String, explanation: String) {
+        showCue(
+            VisualCue.SwipeArrow(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), label, explanation),
+            5500L
+        )
     }
 
     fun showGuide(x: Int, y: Int, radius: Int, label: String, explanation: String) {
@@ -233,6 +247,15 @@ class SkydivePointerView(context: Context) : View(context) {
             )
         }
         canvas.drawPath(path, arrowPaint)
+        if (cue.label.isNotBlank() || cue.explanation.isNotBlank()) {
+            drawBadge(
+                canvas,
+                (cue.x1 + cue.x2) / 2f,
+                (minOf(cue.y1, cue.y2) - 115f).coerceAtLeast(110f),
+                cue.label.ifBlank { "Guide" },
+                cue.explanation
+            )
+        }
     }
 
     private fun drawGuideHighlight(canvas: Canvas, cue: VisualCue.GuideHighlight) {

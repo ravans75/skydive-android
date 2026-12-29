@@ -73,10 +73,16 @@ class OverlayController(
         }
     }
 
-    fun updateStatus(state: AgentLifecycleState, subtitle: String, mode: AgentMode) {
+    fun updateStatus(
+        state: AgentLifecycleState,
+        subtitle: String,
+        mode: AgentMode,
+        isLiveStreaming: Boolean = false
+    ) {
         mainHandler.post {
             val activeColor = colorForState(state)
-            bubbleTitle?.text = "Skydive • ${state.label}"
+            val livePrefix = if (isLiveStreaming) "LIVE • " else ""
+            bubbleTitle?.text = "${livePrefix}Skydive • ${state.label}"
             bubbleSubtitle?.text = subtitle.ifBlank { "Tap to speak • 2× stop" }
             bubbleModeBadge?.text = mode.label.uppercase()
 
@@ -100,6 +106,10 @@ class OverlayController(
 
     fun showSwipeCue(x1: Int, y1: Int, x2: Int, y2: Int) {
         mainHandler.post { pointerView?.showSwipe(x1, y1, x2, y2) }
+    }
+
+    fun showGuideArrowCue(x1: Int, y1: Int, x2: Int, y2: Int, label: String, explanation: String) {
+        mainHandler.post { pointerView?.showGuideArrow(x1, y1, x2, y2, label, explanation) }
     }
 
     fun showGuideCue(x: Int, y: Int, radius: Int, label: String, explanation: String) {

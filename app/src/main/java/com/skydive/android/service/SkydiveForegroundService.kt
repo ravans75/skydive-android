@@ -20,19 +20,20 @@ class SkydiveForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForegroundCompat()
+        startForegroundCompat(withMediaProjection = false)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as SkydiveApplication
         when (intent?.action) {
             ACTION_START_OVERLAY -> {
-                startForegroundCompat()
+                startForegroundCompat(withMediaProjection = app.captureManager.hasMediaProjection.value)
                 app.engine.showOverlay()
             }
             ACTION_STOP_OVERLAY -> {
                 app.engine.emergencyStop("Overlay stopped")
                 app.engine.hideOverlay()
+                app.captureManager.endProjection()
                 stopSelf()
             }
             ACTION_EMERGENCY_STOP -> {
@@ -41,7 +42,20 @@ class SkydiveForegroundService : Service() {
             ACTION_TOGGLE_LISTEN -> {
                 app.engine.onPrimaryMicPressed()
             }
+            ACTION_STOP_PROJECTION -> {
+                app.captureManager.endProjection()
+                startForegroundCompat(withMediaProjection = false)
+            }
             ACTION_PROJECTION_READY -> {
+                // CRITICAL Android 14/15 fix: promote foreground service type to MEDIA_PROJECTION
+                // BEFORE calling MediaProjectionManager.getMediaProjection().
+                val promoted = startForegroundCompat(withMediaProjection = true)
+                if (!promoted) {
+                    app.captureManager.reportError(
+                        "Android blocked MediaProjection foreground service. Please grant Screen Share again."
+                    )
+                    return START_STICKY
+                }
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_DATA_INTENT, Intent::class.java)
@@ -51,12 +65,15 @@ class SkydiveForegroundService : Service() {
                 }
                 if (data != null) {
                     val metrics = resources.displayMetrics
+                    val settings = app.settingsRepository.settings.value
                     app.engine.captureManager.beginProjection(
                         resultCode = resultCode,
                         consentIntent = data,
                         widthPx = metrics.widthPixels.coerceAtLeast(1),
                         heightPx = metrics.heightPixels.coerceAtLeast(1),
-                        dpi = metrics.densityDpi
+                        dpi = metrics.densityDpi,
+                        fps = settings.liveStreamFps,
+                        maxDim = settings.maxImageDimension
                     )
                 }
             }
@@ -69,15 +86,32 @@ class SkydiveForegroundService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         (application as? SkydiveApplication)?.engine?.hideOverlay()
+        (application as? SkydiveApplication)?.captureManager?.endProjection()
     }
 
-    private fun startForegroundCompat() {
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            startForeground(NOTIFICATION_ID, notification, type)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+    private fun startForegroundCompat(withMediaProjection: Boolean): Boolean {
+        val notification = buildNotification(isStreaming = withMediaProjection)
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val type = if (withMediaProjection) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                } else {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                }
+                startForeground(NOTIFICATION_ID, notification, type)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && withMediaProjection) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        }.getOrElse {
+            false
         }
     }
 
@@ -93,7 +127,7 @@ class SkydiveForegroundService : Service() {
         nm.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(isStreaming: Boolean): Notification {
         val openApp = PendingIntent.getActivity(
             this,
             0,
@@ -113,8 +147,14 @@ class SkydiveForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val title = if (isStreaming) {
+            "Skydive Live Video Share Active"
+        } else {
+            "Skydive Voice Control Active"
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Skydive Voice Control Active")
+            .setContentTitle(title)
             .setContentText("Tap floating pill to speak • Double-tap to stop")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openApp)
@@ -132,6 +172,7 @@ class SkydiveForegroundService : Service() {
         const val ACTION_EMERGENCY_STOP = "com.skydive.android.EMERGENCY_STOP"
         const val ACTION_TOGGLE_LISTEN = "com.skydive.android.TOGGLE_LISTEN"
         const val ACTION_PROJECTION_READY = "com.skydive.android.PROJECTION_READY"
+        const val ACTION_STOP_PROJECTION = "com.skydive.android.STOP_PROJECTION"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA_INTENT = "data_intent"
 
@@ -146,6 +187,11 @@ class SkydiveForegroundService : Service() {
 
         fun stopOverlay(context: Context) {
             val intent = Intent(context, SkydiveForegroundService::class.java).setAction(ACTION_STOP_OVERLAY)
+            context.startService(intent)
+        }
+
+        fun stopProjection(context: Context) {
+            val intent = Intent(context, SkydiveForegroundService::class.java).setAction(ACTION_STOP_PROJECTION)
             context.startService(intent)
         }
     }

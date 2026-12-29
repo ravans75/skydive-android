@@ -1,5 +1,6 @@
 package com.skydive.android.ui.screens
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -7,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,14 +30,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.ScreenShare
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.StopScreenShare
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,14 +67,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.skydive.android.accessibility.AccessibilityStatus
 import com.skydive.android.agent.AgentLifecycleState
 import com.skydive.android.agent.AgentUiSnapshot
 import com.skydive.android.data.AgentMode
 import com.skydive.android.data.SkydiveSettings
+import com.skydive.android.data.SpeedProfile
 import com.skydive.android.ui.theme.SkydiveColors
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -77,12 +86,20 @@ import com.skydive.android.ui.theme.SkydiveColors
 fun CockpitScreen(
     uiState: AgentUiSnapshot,
     settings: SkydiveSettings,
-    accessibilityReady: Boolean,
+    accessibilityStatus: AccessibilityStatus,
     overlayPermissionReady: Boolean,
+    isLiveStreaming: Boolean,
+    streamFps: Float,
+    streamResolution: String,
+    streamError: String?,
+    livePreviewFrame: Bitmap?,
     onMicClick: () -> Unit,
     onStopClick: () -> Unit,
     onToggleOverlay: () -> Unit,
+    onStartLiveShare: () -> Unit,
+    onStopLiveShare: () -> Unit,
     onModeSelect: (AgentMode) -> Unit,
+    onCycleSpeed: (SpeedProfile) -> Unit,
     onSubmitTextGoal: (String) -> Unit,
     onConfirmDecision: (Boolean) -> Unit,
     onOpenPermissions: () -> Unit,
@@ -90,6 +107,7 @@ fun CockpitScreen(
 ) {
     var textGoal by remember { mutableStateOf("") }
     val scroll = rememberScrollState()
+    val accessibilityReady = accessibilityStatus == AccessibilityStatus.CONNECTED
 
     val orbColor = when (uiState.state) {
         AgentLifecycleState.IDLE -> SkydiveColors.Primary
@@ -119,14 +137,6 @@ fun CockpitScreen(
     } else {
         1f
     }
-
-    val exampleCommands = listOf(
-        "Open YouTube and search lo-fi beats",
-        "Show me where Dark Mode is in Settings",
-        "Open Calculator and compute 245 * 18",
-        "Scroll down slowly",
-        "Go home"
-    )
 
     Column(
         modifier = Modifier
@@ -158,33 +168,61 @@ fun CockpitScreen(
                 )
             }
 
-            Surface(
-                color = orbColor.copy(alpha = 0.16f),
-                shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, orbColor.copy(alpha = 0.55f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Tappable speed tier chip
+                Surface(
+                    color = SkydiveColors.Surface,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, SkydiveColors.Border),
+                    modifier = Modifier.clickable {
+                        val all = SpeedProfile.entries
+                        val next = all[(all.indexOf(settings.speedProfile) + 1) % all.size]
+                        onCycleSpeed(next)
+                    }
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(orbColor)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = uiState.state.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = orbColor,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Speed, null, tint = SkydiveColors.Cyan, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = settings.speedProfile.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SkydiveColors.Cyan,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Surface(
+                    color = orbColor.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, orbColor.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(orbColor)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = uiState.state.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = orbColor,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
         // Setup readiness warning banner if needed
         if (!accessibilityReady || !settings.isConfigured) {
@@ -202,24 +240,106 @@ fun CockpitScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.WarningAmber,
-                        contentDescription = null,
-                        tint = SkydiveColors.Warning
-                    )
+                    Icon(Icons.Rounded.WarningAmber, null, tint = SkydiveColors.Warning)
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = when {
-                            !accessibilityReady -> "Enable Accessibility Service in Setup to control your phone."
-                            else -> "Add your ${settings.provider.displayName} API key in Settings to start."
+                            accessibilityStatus == AccessibilityStatus.ENABLED_NOT_BOUND ->
+                                "Accessibility is enabled but rebinding — tap Setup to check or toggle it off/on."
+                            !accessibilityReady ->
+                                "Enable Accessibility Service in Setup (tap Allow Restricted Settings if greyed out)."
+                            else ->
+                                "Pick a free brain preset or sign in on the Brain tab to start."
                         },
                         color = SkydiveColors.TextPrimary,
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
         }
+
+        // Live Video Screen Share Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = SkydiveColors.Surface),
+            border = BorderStroke(
+                1.dp,
+                if (isLiveStreaming) SkydiveColors.Success.copy(alpha = 0.6f) else SkydiveColors.Border
+            ),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(if (isLiveStreaming) SkydiveColors.Danger else SkydiveColors.TextSecondary)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = if (isLiveStreaming) "LIVE VIDEO SCREEN SHARE" else "Live Video Screen Share",
+                                color = SkydiveColors.TextPrimary,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isLiveStreaming) {
+                                    "${"%.1f".format(streamFps)} FPS • ${streamResolution.ifBlank { "active" }} • zero screenshot limits"
+                                } else {
+                                    "Stream live video frames instead of screenshots"
+                                },
+                                color = SkydiveColors.TextSecondary,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { if (isLiveStreaming) onStopLiveShare() else onStartLiveShare() },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isLiveStreaming) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isLiveStreaming) "Stop" else "Share")
+                    }
+                }
+
+                if (!streamError.isNullOrBlank()) {
+                    Text(
+                        text = streamError,
+                        color = SkydiveColors.Warning,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+
+                if (isLiveStreaming && livePreviewFrame != null) {
+                    Image(
+                        bitmap = livePreviewFrame.asImageBitmap(),
+                        contentDescription = "Live shared screen preview",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, SkydiveColors.Border, RoundedCornerShape(10.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
 
         // Act vs Guide mode switcher
         Row(
@@ -266,16 +386,16 @@ fun CockpitScreen(
             }
         }
 
-        Spacer(Modifier.height(26.dp))
+        Spacer(Modifier.height(18.dp))
 
         // Animated Voice Orb
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(210.dp)
+            modifier = Modifier.size(185.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(190.dp)
+                    .size(170.dp)
                     .scale(orbScale)
                     .clip(CircleShape)
                     .background(
@@ -290,7 +410,7 @@ fun CockpitScreen(
             )
             Box(
                 modifier = Modifier
-                    .size(134.dp)
+                    .size(122.dp)
                     .scale(if (uiState.state == AgentLifecycleState.LISTENING) 1f + uiState.audioLevel * 0.1f else 1f)
                     .clip(CircleShape)
                     .background(
@@ -306,12 +426,10 @@ fun CockpitScreen(
                     imageVector = Icons.Rounded.Mic,
                     contentDescription = "Speak to Skydive",
                     tint = Color.White,
-                    modifier = Modifier.size(52.dp)
+                    modifier = Modifier.size(48.dp)
                 )
             }
         }
-
-        Spacer(Modifier.height(8.dp))
 
         Text(
             text = uiState.statusText,
@@ -322,7 +440,7 @@ fun CockpitScreen(
         )
 
         if (uiState.lastTranscript.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = "“${uiState.lastTranscript}”",
                 style = MaterialTheme.typography.bodySmall,
@@ -331,9 +449,9 @@ fun CockpitScreen(
             )
         }
 
-        // Inline Safety Confirmation Card inside app
+        // Inline Safety Confirmation Card with timed review countdown
         if (uiState.pendingConfirmTitle != null && uiState.pendingConfirmReason != null) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = SkydiveColors.Surface),
@@ -341,12 +459,26 @@ fun CockpitScreen(
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "SAFETY CHECK • ${uiState.pendingConfirmTitle.uppercase()}",
-                        color = SkydiveColors.Warning,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "SAFETY CHECK • ${uiState.pendingConfirmTitle.uppercase()}",
+                            color = SkydiveColors.Warning,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (uiState.confirmRemainingSec != null) {
+                            Text(
+                                text = "Auto-cancel in ${uiState.confirmRemainingSec}s",
+                                color = SkydiveColors.Cyan,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = uiState.pendingConfirmReason,
@@ -377,7 +509,7 @@ fun CockpitScreen(
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
 
         // Overlay & Emergency Stop controls
         Row(
@@ -416,14 +548,20 @@ fun CockpitScreen(
             }
         }
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(14.dp))
 
-        // Text input fallback
+        // Text input / mid-task steer fallback
         OutlinedTextField(
             value = textGoal,
             onValueChange = { textGoal = it },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Or type a command for Skydive...", color = SkydiveColors.TextSecondary) },
+            placeholder = {
+                Text(
+                    if (uiState.state == AgentLifecycleState.IDLE) "Or type a command for Skydive..."
+                    else "Steer Skydive mid-task...",
+                    color = SkydiveColors.TextSecondary
+                )
+            },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -441,17 +579,21 @@ fun CockpitScreen(
                         }
                     }
                 ) {
-                    Icon(Icons.Rounded.Send, contentDescription = "Run command", tint = SkydiveColors.Primary)
+                    Icon(
+                        Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "Run command",
+                        tint = SkydiveColors.Primary
+                    )
                 }
             }
         )
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
-        // Quick command chips
+        // Saved macros / quick commands
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = "Try saying",
+                text = "Quick Macros",
                 style = MaterialTheme.typography.labelLarge,
                 color = SkydiveColors.TextSecondary
             )
@@ -460,7 +602,7 @@ fun CockpitScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                exampleCommands.forEach { cmd ->
+                settings.savedMacros.forEach { cmd ->
                     FilterChip(
                         selected = false,
                         onClick = { onSubmitTextGoal(cmd) },
@@ -475,6 +617,6 @@ fun CockpitScreen(
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(18.dp))
     }
 }
